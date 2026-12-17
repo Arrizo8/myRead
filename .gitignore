@@ -1,0 +1,66 @@
+# ===== Gradle =====
+.gradle/
+/.gradle-home/
+build/
+
+# ===== Android =====
+/local.properties
+/captures
+.externalNativeBuild
+.cxx
+
+# ===== Kotlin 编译缓存 =====
+.kotlin/
+
+# ===== 构建产物（仅忽略根目录下的 apk，避免误伤以后要入库的资产）=====
+/*.apk
+
+# ===== IDE：Android Studio / IntelliJ（只忽略个人状态文件，保留共享配置）=====
+*.iml
+.idea/caches/
+.idea/libraries/
+.idea/modules.xml
+.idea/modules/
+.idea/workspace.xml
+.idea/navEditor.xml
+.idea/assetWizardSettings.xml
+.idea/deploymentTargetSelector.xml
+.idea/deviceManager.xml
+.idea/deviceStreaming.xml
+.idea/httpRequests/
+.idea/shelf/
+
+# ===== OS =====
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ===== 工具会话产物（与项目无关的本地目录）=====
+.workbuddy/
+.zcode/
+.acl-recovery/
+/.tmp/
+/.tmp-*/
+/app/buildX/
+/app/fresh2/
+/tools/tvbox-probe/
+# 本地验收截图、设计参考图和开发文档
+/screenshots/
+/design/
+/docs/
+
+# ===== 本地脚本运行缓存 =====
+__pycache__/
+*.py[cod]
+
+# ===== Release signing (never commit) =====
+/keystore.properties
+*.jks
+*.keystore
+# 正式签名库（无扩展名，上面三条规则盖不住）—— 绝不能入库
+/1myread
+
+# ===== Release artifacts (publish-update.ps1) =====
+/dist/
+# Android Studio「Generate Signed APK」向导的默认输出目录（会写出过期旧包，不要入库）
+/app/release/

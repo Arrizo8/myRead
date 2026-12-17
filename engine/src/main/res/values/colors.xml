@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- engine 拷贝代码引用的颜色（primaryText/status_bar_bag 取自 legado classic，md_* 为 Material 标准值自补） -->
+    <color name="md_black_1000">#000000</color>
+    <color name="md_white_1000">#ffffff</color>
+    <color name="primaryText">#de000000</color>
+    <color name="status_bar_bag">#19000000</color>
+</resources>
