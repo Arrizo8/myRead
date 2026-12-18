@@ -186,9 +186,15 @@ private fun Header(book: ReaderBook, progress: ReadingProgress?) {
                 }
             }
             if (progress != null) {
+                val percent = progress.displayPercent(book.chapterCount)
+                val displayChapter = if (book.chapterCount > 0) {
+                    progress.chapterIndex.coerceIn(0, book.chapterCount - 1) + 1
+                } else {
+                    progress.chapterIndex + 1
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "已读 ${(progress.fraction * 100).toInt()}% · 读至第 ${progress.chapterIndex + 1} $unit",
+                    text = "已读 $percent% · 读至第 $displayChapter $unit",
                     style = AppType.caption,
                     color = colors.accent,
                 )

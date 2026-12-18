@@ -785,6 +785,8 @@ object LegadoEngine {
         val latestChapterTime: Long,
         /** 本次检查时间（毫秒） */
         val checkTime: Long,
+        /** 检查前的目录总章数（0 = 首次建基线），供进度重算兼容旧版存档 */
+        val previousChapterCount: Int = 0,
     )
 
     /**
@@ -831,6 +833,7 @@ object LegadoEngine {
             latestChapterTitle = book.latestChapterTitle,
             latestChapterTime = book.latestChapterTime,
             checkTime = now,
+            previousChapterCount = beforeCount,
         )
     }
 

@@ -328,8 +328,11 @@ fun ReaderScreen(
             prefs.saveProgress(
                 book.id,
                 ReadingProgress(
-                    chapterIndex, pageIndex, fraction,
+                    chapterIndex = chapterIndex,
+                    pageIndex = pageIndex,
+                    fraction = fraction,
                     updatedAt = System.currentTimeMillis(),
+                    chapterCount = book.chapterCount,
                 ),
             )
         }

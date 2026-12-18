@@ -92,10 +92,12 @@ import com.huqp.read.ui.theme.AppType
 import com.huqp.read.ui.theme.MYReadTheme
 import io.legado.app.LegadoEngine
 import io.legado.app.data.entities.SearchBook
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 小说书架来源筛选维度（漫画架无本地源，不需要此筛选条） */
 private enum class NovelFilter(val label: String) {
@@ -197,6 +199,17 @@ fun BookshelfScreen(
         checkMessage = null
         try {
             val results = OnlineLibrary.checkUpdates(targets)
+            if (results.isNotEmpty()) {
+                withContext(NonCancellable) {
+                    runCatching {
+                        prefs.syncChapterCounts(
+                            results.associate {
+                                it.bookId to (it.totalChapterCount to it.previousChapterCount)
+                            },
+                        )
+                    }
+                }
+            }
             loadShelf()
             val updated = results.count { it.newChapterCount > 0 }
             checkMessage = when {
@@ -243,7 +256,7 @@ fun BookshelfScreen(
         }
 
     val recentOrder = compareByDescending<ReaderBook> { progressMap[it.id]?.updatedAt ?: 0L }
-        .thenByDescending { progressMap[it.id]?.fraction ?: 0f }
+        .thenByDescending { book -> progressMap[book.id]?.resolveFraction(book.chapterCount) ?: 0f }
 
     val novelBooks = remember(onlineUnique, imported, progressMap) {
         (onlineUnique.filter { !it.isComic } + imported).sortedWith(recentOrder)
@@ -343,6 +356,7 @@ private fun com.huqp.read.reader.library.ImportedBookMeta.toShelfBook() = Reader
     cover = 0,
     intro = "",
     chapters = emptyList(),
+    totalChapterCount = chapterCount,
 )
 
 /**
@@ -791,12 +805,18 @@ private fun FeaturedReadingCard(
     onLongClick: () -> Unit,
 ) {
     val colors = AppTheme.colors
-    val percent = (progress.fraction * 100).toInt().coerceIn(0, 100)
+    val percent = progress.displayPercent(book.chapterCount)
+    val barFraction = progress.displayBarFraction(book.chapterCount)
     val unit = channel.chapterUnit
-    val chapterLabel = if (book.totalChapterCount > 0) {
-        "读至第 ${progress.chapterIndex + 1} / ${book.totalChapterCount} $unit"
+    val displayChapter = if (book.chapterCount > 0) {
+        progress.chapterIndex.coerceIn(0, book.chapterCount - 1) + 1
     } else {
-        "读至第 ${progress.chapterIndex + 1} $unit"
+        progress.chapterIndex + 1
+    }
+    val chapterLabel = if (book.chapterCount > 0) {
+        "读至第 $displayChapter / ${book.chapterCount} $unit"
+    } else {
+        "读至第 $displayChapter $unit"
     }
 
     Row(
@@ -864,7 +884,7 @@ private fun FeaturedReadingCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
-                                .fillMaxWidth(progress.fraction.coerceIn(0.02f, 1f))
+                                .fillMaxWidth(barFraction.coerceIn(0.02f, 1f))
                                 .clip(CircleShape)
                                 .background(colors.accent),
                         )
@@ -986,7 +1006,14 @@ private fun ShelfCell(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        val percent = progress?.let { (it.fraction * 100).toInt().coerceIn(0, 100) } ?: 0
+        val percent = progress?.displayPercent(book.chapterCount) ?: 0
+        val displayChapter = progress?.let {
+            if (book.chapterCount > 0) {
+                it.chapterIndex.coerceIn(0, book.chapterCount - 1) + 1
+            } else {
+                it.chapterIndex + 1
+            }
+        } ?: 1
         when {
             book.newChapterCount > 0 && progress != null -> {
                 Spacer(Modifier.height(2.dp))
@@ -994,7 +1021,7 @@ private fun ShelfCell(
                     text = if (percent > 0) {
                         "$percent% · 有更新"
                     } else {
-                        "读至第 ${progress.chapterIndex + 1} $unit · 有更新"
+                        "读至第 $displayChapter $unit · 有更新"
                     },
                     style = AppType.badge,
                     color = colors.accent,
@@ -1015,7 +1042,7 @@ private fun ShelfCell(
             progress != null -> {
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = if (percent > 0) "已读 $percent%" else "读至第 ${progress.chapterIndex + 1} $unit",
+                    text = if (percent > 0) "已读 $percent%" else "读至第 $displayChapter $unit",
                     style = AppType.badge,
                     color = colors.accent,
                     maxLines = 1,

@@ -198,10 +198,11 @@ fun ComicReaderScreen(
                 prefs.saveProgress(
                     book.id,
                     ReadingProgress(
-                        chapterIndex,
-                        current,
-                        fraction.coerceIn(0f, 1f),
+                        chapterIndex = chapterIndex,
+                        pageIndex = current,
+                        fraction = fraction.coerceIn(0f, 1f),
                         updatedAt = System.currentTimeMillis(),
+                        chapterCount = book.chapterCount,
                     ),
                 )
             }

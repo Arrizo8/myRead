@@ -84,7 +84,13 @@ object OnlineLibrary {
             val switchedAt = System.currentTimeMillis()
             val newId = bookIdOf(target.bookUrl)
             val progress = if (context.chapterIndex != null) {
-                ReadingProgress(chapterIndex, 0, chapterIndex.toFloat() / target.chapterCount, switchedAt)
+                ReadingProgress(
+                    chapterIndex = chapterIndex,
+                    pageIndex = 0,
+                    fraction = chapterIndex.toFloat() / target.chapterCount,
+                    updatedAt = switchedAt,
+                    chapterCount = target.chapterCount,
+                )
             } else null
             val pending = ReaderPreferences.PendingSourceSwitch(
                 bookIdOf(context.book.bookUrl), newId, switchedAt, progress,
@@ -251,6 +257,7 @@ object OnlineLibrary {
         val latestChapterTitle: String?,
         val latestChapterTime: Long,
         val checkTime: Long,
+        val previousChapterCount: Int = 0,
     )
 
     /**
@@ -266,6 +273,7 @@ object OnlineLibrary {
                 latestChapterTitle = it.latestChapterTitle,
                 latestChapterTime = it.latestChapterTime,
                 checkTime = it.checkTime,
+                previousChapterCount = it.previousChapterCount,
             )
         }
     }

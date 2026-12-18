@@ -52,26 +52,122 @@ data class ReaderSettings(
  * 单本书的阅读进度（R6）。
  * [fraction] 为全书进度 0~1，保存时由阅读器按真实分页算出，书架进度条直接展示。
  * [updatedAt] 最后阅读时间戳（书架「最近阅读」排序依据）；旧版三段式存档解码为 0。
+ * [chapterCount] 保存进度时全书总章数（用于章节更新后精确重算进度）；旧版存档解码为 0。
  */
 data class ReadingProgress(
     val chapterIndex: Int,
     val pageIndex: Int,
     val fraction: Float,
     val updatedAt: Long = 0L,
+    val chapterCount: Int = 0,
 ) {
-    fun encode(): String = "$chapterIndex:$pageIndex:$fraction:$updatedAt"
+    fun encode(): String = if (chapterCount > 0) {
+        "$chapterIndex:$pageIndex:$fraction:$updatedAt:$chapterCount"
+    } else {
+        "$chapterIndex:$pageIndex:$fraction:$updatedAt"
+    }
+
+    /**
+     * 按当前书籍总章数 [currentChapterCount] 实时换算全书进度（0~1）。
+     *
+     * - 已知保存进度时的基准总章数（[chapterCount] 或追更前总章数 [fallbackBaseChapterCount]）
+     *   且旧 [fraction] 与 [chapterIndex] 自洽时，按 `(chapterIndex + 章内进度) / currentChapterCount` 精确重算；
+     * - 旧版未记录总章数或已脱节的存档，按当前章所在合法区间 `[chapterIndex / N, (chapterIndex + 1) / N]` 修正，
+     *   避免章节更新后仍停在旧百分比（如已有新章仍显示 100%）。
+     */
+    fun resolveFraction(
+        currentChapterCount: Int,
+        fallbackBaseChapterCount: Int = 0,
+    ): Float {
+        val clampedSaved = fraction.coerceIn(0f, 1f)
+        if (currentChapterCount <= 0) return clampedSaved
+        if (chapterIndex < 0) return 0f
+        if (chapterIndex >= currentChapterCount) return 1f
+
+        val baseCount = when {
+            chapterCount > 0 -> chapterCount
+            fallbackBaseChapterCount > 0 -> fallbackBaseChapterCount
+            else -> 0
+        }
+        if (baseCount > 0) {
+            if (baseCount == currentChapterCount && chapterCount > 0) {
+                return clampedSaved
+            }
+            val chapterPosition = clampedSaved.toDouble() * baseCount
+            val epsilon = 1e-3
+            if (chapterPosition in (chapterIndex - epsilon)..(chapterIndex + 1.0 + epsilon)) {
+                val normalizedPos = chapterPosition.coerceIn(
+                    chapterIndex.toDouble(),
+                    chapterIndex + 1.0,
+                )
+                return (normalizedPos / currentChapterCount).toFloat().coerceIn(0f, 1f)
+            }
+        }
+
+        val minFraction = chapterIndex.toFloat() / currentChapterCount
+        val maxFraction = (chapterIndex + 1f) / currentChapterCount
+        return clampedSaved.coerceIn(minFraction, maxFraction)
+    }
+
+    /**
+     * 展示用已读百分比（0~100）：未读到最后一章时最高显示 99%，避免大书新增少量章节时因精度显示 100%。
+     */
+    fun displayPercent(currentChapterCount: Int): Int {
+        val resolved = resolveFraction(currentChapterCount)
+        val raw = (resolved * 100f).toInt().coerceIn(0, 100)
+        return if (currentChapterCount > 0 && chapterIndex < currentChapterCount - 1) {
+            raw.coerceAtMost(99)
+        } else {
+            raw
+        }
+    }
+
+    /**
+     * 展示用进度条宽度比例（0~1），与 [displayPercent] 保持一致：未读到最后一章时不拉满。
+     */
+    fun displayBarFraction(currentChapterCount: Int): Float {
+        val resolved = resolveFraction(currentChapterCount)
+        return if (currentChapterCount > 0 && chapterIndex < currentChapterCount - 1) {
+            resolved.coerceAtMost(0.99f)
+        } else {
+            resolved
+        }
+    }
+
+    /**
+     * 书籍总章数变化后生成重算后的持久化快照（保留 [updatedAt]，不打乱书架最近阅读排序）。
+     * 目录异常短于当前阅读章时不覆写原始基准，避免书源偶发残缺目录破坏已有位置。
+     */
+    fun rebasedTo(
+        newChapterCount: Int,
+        previousChapterCount: Int = 0,
+    ): ReadingProgress {
+        if (newChapterCount <= 0 || chapterIndex !in 0 until newChapterCount) return this
+        val updatedFraction = resolveFraction(
+            currentChapterCount = newChapterCount,
+            fallbackBaseChapterCount = previousChapterCount,
+        )
+        if (chapterCount == newChapterCount && kotlin.math.abs(fraction - updatedFraction) < 1e-6f) {
+            return this
+        }
+        return copy(
+            fraction = updatedFraction,
+            chapterCount = newChapterCount,
+        )
+    }
 
     companion object {
         const val KEY_PREFIX = "progress_"
 
         fun decode(raw: String): ReadingProgress? {
             val parts = raw.split(":")
-            if (parts.size !in 3..4) return null
+            if (parts.size !in 3..5) return null
             val chapter = parts[0].toIntOrNull() ?: return null
             val page = parts[1].toIntOrNull() ?: return null
             val fraction = parts[2].toFloatOrNull() ?: return null
             val updatedAt = parts.getOrNull(3)?.toLongOrNull() ?: 0L
-            return ReadingProgress(chapter, page, fraction.coerceIn(0f, 1f), updatedAt)
+            val chapterCount = parts.getOrNull(4)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            return ReadingProgress(chapter, page, fraction.coerceIn(0f, 1f), updatedAt, chapterCount)
         }
     }
 }
@@ -185,6 +281,29 @@ class ReaderPreferences(private val context: Context) {
     suspend fun clearProgress(bookId: String) {
         context.readerDataStore.edit {
             it.remove(stringPreferencesKey(ReadingProgress.KEY_PREFIX + bookId))
+        }
+    }
+
+    /**
+     * 书架检查更新后按最新总章数批量同步持久化进度（仅重算百分比与总章数，保持 [ReadingProgress.updatedAt] 不变）。
+     * [chapterCountUpdates] 映射：bookId → (最新总章数, 检查前总章数)。
+     */
+    suspend fun syncChapterCounts(chapterCountUpdates: Map<String, Pair<Int, Int>>) {
+        if (chapterCountUpdates.isEmpty()) return
+        context.readerDataStore.edit { prefs ->
+            chapterCountUpdates.forEach { (bookId, counts) ->
+                val (newCount, previousCount) = counts
+                if (newCount <= 0) return@forEach
+                val key = stringPreferencesKey(ReadingProgress.KEY_PREFIX + bookId)
+                val current = prefs[key]?.let(ReadingProgress::decode) ?: return@forEach
+                val rebased = current.rebasedTo(
+                    newChapterCount = newCount,
+                    previousChapterCount = previousCount,
+                )
+                if (rebased != current) {
+                    prefs[key] = rebased.encode()
+                }
+            }
         }
     }
 
