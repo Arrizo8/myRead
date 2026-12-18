@@ -302,11 +302,11 @@
 
 ### 待办（V2 候选）
 
-> 2026-11-30 复核：仍未做，已归并到 **P9 · 待立项** 统一排序。
+> 2026-11-30 复核归并到 **P9 · 待立项**；2026-12-18 核对已补齐部分项。
 
-- [ ] 真实网络下对书源广场导入的源跑一轮批量校验，按结论清理失效源（现在只能逐个长按删除）
-- [ ] 批量模式底栏加「校验所选」，只测勾选的源（目前只能全量跑启用源；代码复核确认 `SelectionBar` 仍只有 全选/禁用/启用/删除）
-- [ ] 源列表支持按 `respondTime` 排序（引擎已按上游语义写坏源的哨兵值，UI 可加排序菜单；`SourceScreen.kt` 里目前没有任何排序逻辑）
+- [ ] 真实网络下对书源广场导入的源跑一轮批量校验，按结论清理失效源
+- [x] 批量模式底栏加「校验所选」，只测勾选的源（`SelectionBar.onCheckSelected` 已落地）
+- [x] 源列表支持按 `respondTime` 排序（2026-12-18 `SourceListModel` / `SourceSortSheet` 已落地，含默认 / 在架本数 / 响应时间三档排序）
 - [ ] 超时/失效的源自动移入「校验超时/失效」分组（上游 `BookSource.getInvalidGroupNames()` 已具备识别能力，本版故意不动用户分组）
 
 ### 同期补齐、此前未入册（2026-11-19 ~ 11-20）
@@ -435,9 +435,9 @@
 
 - [ ] **立体书架（3D shelf）**：`docs/立体书架-机制拆解与Compose移植方案.md` 已写完机制级方案（伪 3D 斜投影 + 惯性吸附 + 无限循环 carousel + 焦点书抬升），代码里**零实现**（`BookshelfScreen.ShelfGrid` 目前是 `chunked(3)` 普通 Row）。估 1~2 周，值得单独立项
 - [ ] **U17 真机走查**（P5 遗留）：深色模式各页对比度、下拉刷新与 LazyColumn 手势冲突、IconButton 偏移后右边距、小屏 3 列书名截断、U9 平移翻页 25% 阈值手感、U11 两档新背景阴影观感、U12 转场与阅读器淡入衔接
-- [ ] **P7 V2**：批量模式加「校验所选」；源列表按 `respondTime` 排序；超时/失效源自动分组（引擎 `BookSource.getInvalidGroupNames()` 已具备识别能力）
+- [ ] **P7 V2（剩余）**：超时/失效源自动分组（引擎 `BookSource.getInvalidGroupNames()` 已具备识别能力）；真实网络批量校验后的一键清理失效源（注：批量「校验所选」与按 `respondTime` 排序已落地）
 - [ ] **P6 V2**：横向翻页、章节间无缝衔接、超长 webtoon 分块渲染（当前 3000px 长条整图解码）、书架封面走漫画首图、离线整本下载
-- [ ] **换源**：`BookLoadErrorPage` 里「换源」按钮目前是禁用占位（U16 留的）；引擎侧 `addSearchBookToShelf` 的换源逻辑已具备，缺 UI 选择列表
+- [x] **换源**（在线小说已落地）：阅读器及 `BookLoadErrorPage` 已接入 `SourceSwitchSheet`，配合 `OnlineLibrary.switchSource` / `recoverSourceSwitch` 与 `LegadoEngine` 候选校验完成事务性换源与进度迁移
 
 ## 文件整理（2026-12-08）
 
@@ -446,6 +446,19 @@
 - 完善 `.gitignore`：排除工作区 Gradle 用户目录、临时目录、实验输出、生成的 IDE 模块配置、Python 缓存及本机验收截图 `screenshots/`。
 - 保留源码、资源、Room 全部历史 schema、Gradle Wrapper、设计稿、方案文档和可复用测试工具；签名库及本机签名配置原样保留并忽略。
 - 新增根目录 `README.md`，说明构建入口与提交范围。
+
+## 近期迭代（2026-12-18）
+
+- [x] **阅读进度按总章数动态重算与追更同步**
+  - `ReaderPreferences.kt`：`ReadingProgress` 持久化格式向后兼容扩展为 5 段（追加 `chapterCount`，兼容旧 3/4 段存档）；新增 `resolveFraction` / `displayPercent` / `displayBarFraction` / `rebasedTo` 及 `ReaderPreferences.syncChapterCounts`
+  - 追更联动：`LegadoEngine.BookUpdateInfo` 与 `OnlineLibrary.UpdateResult` 透传 `previousChapterCount`；`BookshelfScreen.checkUpdates` 在 `NonCancellable` 中批量重算进度并保留原 `updatedAt`（不打乱书架最近阅读排序）；残缺目录短于当前阅读章时不覆写持久化基准
+  - 展示与写入对齐：书架焦点卡/网格、`BookDetailScreen` 统一按最新 `book.chapterCount` 换算进度与章节显示（未读至末章最高显示 99%）；`ReaderScreen`、`ComicReaderScreen` 与 `OnlineLibrary.switchSource` 保存进度时写入 `chapterCount`；修复本地导入书 `ImportedBookMeta.toShelfBook()` 漏传 `totalChapterCount`
+  - 测试：新增本地单测 `app/src/test/java/com/huqp/read/reader/prefs/ReadingProgressTest.kt`（6 用例）
+- [x] **书源页在架关联、筛选与排序重构**
+  - 引擎侧：新增 `ShelfBookRef` 投影实体，`BookDao.observeShelfBookRefs()` 按 `durChapterTime DESC, bookUrl` 实时观察在架在线书籍，`LegadoEngine.observeShelfBookRefs()` 经 `distinctUntilChanged()` 暴露给 UI
+  - 列表模型与控件拆分：从 `SourceScreen.kt` 拆出 `SourceListModel.kt`（`SourceOrder` / `CheckFilter` / `SourceFilters` / `SourceFilterCounts` / `inUse` / `forDisplay`）、`SourceListControls.kt`（`SourceListToolbar` / `SourceFilterSheet` / `SourceSortSheet`）与 `SourceBooksSheet.kt`（单源在架书籍 3 列封面抽屉）
+  - 交互能力：书源顶栏重构为分栏标题 + 书源广场 + 更多菜单；新增「全部 / 在用」范围切换、启用状态 × 校验结果组合筛选面板（含实时计数与已选条件条）、默认 / 在架本数 / 响应时间三档排序；列表每行展示在架本数，点击整行弹出 `SourceBooksSheet` 查看关联书籍
+  - 测试：新增本地单测 `app/src/test/java/com/huqp/read/source/SourceListModelTest.kt`（5 用例）与仪器测试 `app/src/androidTest/java/com/huqp/read/SourceShelfUsageTest.kt`（2 用例，覆盖 Room `observeShelfBookRefs` 换源/移出书架与 `SourceBooksSheet` UI）
 
 ## 关键文件索引
 
@@ -457,10 +470,10 @@
 - 导航壳：`MainScreen.kt`（Tab 状态切换），入口 `MainActivity.kt`
 - 书封资源：`res/drawable-nodpi/cover_{jianlai,yede,fanren}.webp`；字体：`res/font/noto_serif_sc.ttf`
 - 漫画：解析 `engine/src/main/java/io/legado/app/model/comic/ComicContent.kt`，门面 `engine/.../LegadoEngine.kt`（`isImageBook`/`getComicChapter`/`fetchComicPage`），阅读器 `app/.../reader/ui/ComicReaderScreen.kt`，分流 `reader/library/OnlineLibrary.kt` + `MainActivity.kt`
-- 书源校验：引擎 `engine/.../model/SourceCheck.kt` + 门面 `LegadoEngine.sourceCheckStates/checkSources`，UI `app/.../source/SourceScreen.kt`（顶栏图标 + 行内 `CheckBadge` + `CheckSourceDialog`），本地夹具 `tools/source-check-fixture/`
+- 书源校验与管理：引擎 `engine/.../model/SourceCheck.kt`、`engine/.../data/entities/ShelfBookRef.kt`、`BookDao.observeShelfBookRefs` + 门面 `LegadoEngine.sourceCheckStates/checkSources/observeShelfBookRefs`；UI `app/.../source/SourceScreen.kt`、`SourceListModel.kt`（筛选/排序/在用统计）、`SourceListControls.kt`（工具栏/筛选与排序抽屉）、`SourceBooksSheet.kt`（在架书单抽屉）；本地夹具 `tools/source-check-fixture/`
 - 应用内更新：`app/.../update/`（`UpdateConfig` 清单地址 / `UpdateManifest` 解析 / `UpdateChecker` 下载校验 / `ApkInstaller` 拉起安装器 / `UpdateController` 状态机 / `UpdateDialog` UI / `UpdatePrefs` 节流）；FileProvider 路径 `res/xml/update_file_paths.xml`（只开 `cacheDir/update/`）；发版脚本 `tools/publish-update.ps1` + `.bat`；说明文档 `docs/应用内更新-发版与更新清单.md`
 - 搜索排序：`engine/.../LegadoEngine.kt` 的 `searchBook`（流式快照）/ `sortByRelevance` / `relevanceScore`；搜索 UI `app/.../bookshelf/BookSearch.kt`（`BookSearchState` / `BookSearchBar` / `BookSearchView`）
-- 书架去重与换源：`LegadoEngine.addSearchBookToShelf`（`ShelfAddResult`）/ `mergeBookInfo` / `carryOverUserData` / `removeBook` / `setBookOnShelf` / `isOnShelf` / `getCachedSearchBook`；DAO `BookDao.getWebBookByNameAuthor` / `listWebBooksByNameAuthor` / `trimNewlineInName`；进度迁移 `OnlineLibrary.addToShelf` / `addToShelfFromReader`
-- 追更：`LegadoEngine.checkBookUpdate` / `markUpdateSeen` + `BookChapterList`（首拉只建基线）；UI `BookshelfScreen`（`checkUpdates` / `PullToRefreshBox` / 封面角标 / 「更新至 …」）
+- 书架去重与换源：`LegadoEngine.addSearchBookToShelf`（`ShelfAddResult`）/ `mergeBookInfo` / `carryOverUserData` / `removeBook` / `setBookOnShelf` / `isOnShelf` / `getCachedSearchBook` / `commitSourceSwitch`；DAO `BookDao.getWebBookByNameAuthor` / `listWebBooksByNameAuthor` / `trimNewlineInName`；进度迁移 `OnlineLibrary.addToShelf` / `addToShelfFromReader` / `switchSource` / `recoverSourceSwitch`；UI `reader/ui/SourceSwitchSheet.kt`
+- 追更与进度同步：`LegadoEngine.checkBookUpdate`（含 `previousChapterCount`）/ `markUpdateSeen` + `BookChapterList`（首拉只建基线）；进度重算 `ReadingProgress.resolveFraction/rebasedTo` + `ReaderPreferences.syncChapterCounts`；UI `BookshelfScreen`（`checkUpdates` / `PullToRefreshBox` / 封面角标 / 「更新至 …」）
 - 阅读器加书架：`ReaderToolbar.ReaderTopBar(onShelf/onAddToShelf)` + `ReaderScreen`（`onShelf` 状态与 Toast）
 - 数据库版本：`engine/.../data/AppDatabase.kt` **version = 72**，71→72 为 `books.onShelf` 的 AutoMigration；schema JSON 在 `engine/schemas/io.legado.app.data.AppDatabase/`
