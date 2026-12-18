@@ -10,6 +10,7 @@ import io.legado.app.constant.BookType
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.data.entities.BookSource
+import io.legado.app.data.entities.ShelfBookRef
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -135,6 +136,17 @@ interface BookDao {
 
     @get:Query("SELECT * FROM books where type & ${BookType.local} = 0 and onShelf = 1")
     val webBooks: List<Book>
+
+    @Query(
+        """
+        SELECT bookUrl, origin AS sourceUrl, name AS title, author,
+               COALESCE(NULLIF(customCoverUrl, ''), coverUrl) AS coverUrl
+        FROM books
+        WHERE (type & ${BookType.local}) = 0 AND onShelf = 1
+        ORDER BY durChapterTime DESC, bookUrl
+        """
+    )
+    fun observeShelfBookRefs(): Flow<List<ShelfBookRef>>
 
     @get:Query("SELECT * FROM books where type & ${BookType.local} = 0 and onShelf = 1 and canUpdate = 1")
     val hasUpdateBooks: List<Book>

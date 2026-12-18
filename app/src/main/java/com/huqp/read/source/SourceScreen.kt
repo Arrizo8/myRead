@@ -7,18 +7,14 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,17 +40,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -82,28 +78,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.huqp.read.reader.model.ContentChannel
-import com.huqp.read.ui.components.AppFilterChip
 import com.huqp.read.ui.components.AppShapes
 import com.huqp.read.ui.components.AppSwitch
 import com.huqp.read.ui.components.EmptyState
 import com.huqp.read.ui.components.EmptyStateAction
 import com.huqp.read.ui.components.HeaderBottomSpacing
 import com.huqp.read.ui.components.ModuleSpacing
-import com.huqp.read.ui.components.PagePadding
 import com.huqp.read.ui.components.PageTopPadding
 import com.huqp.read.ui.components.SourceEmptyIllustration
 import com.huqp.read.ui.components.groupCardSurface
@@ -112,6 +104,7 @@ import com.huqp.read.ui.theme.AppType
 import io.legado.app.LegadoEngine
 import io.legado.app.constant.BookSourceType
 import io.legado.app.data.entities.BookSourceSummary
+import io.legado.app.data.entities.ShelfBookRef
 import io.legado.app.model.SourceCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -119,6 +112,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
 import java.text.NumberFormat
 
 /** 导入方式：底部菜单选择后进入对应对话框 */
@@ -138,40 +134,7 @@ private enum class SourceGroup(
     Other("其他", "其他书源", null),
 }
 
-/** 书源状态筛选维度 */
-private enum class SourceFilter(val label: String) {
-    All("全部"),
-    Enabled("已启用"),
-    Disabled("已禁用"),
-    Valid("可用"),
-    Invalid("失效"),
-    Pending("待校验"),
-}
-
-private val sourceListFilters = listOf(SourceFilter.All, SourceFilter.Enabled, SourceFilter.Disabled)
-
-private data class SourceCounts(
-    val total: Int,
-    val enabled: Int,
-    val valid: Int,
-    val invalid: Int,
-) {
-    operator fun get(filter: SourceFilter): Int = when (filter) {
-        SourceFilter.All -> total
-        SourceFilter.Enabled -> enabled
-        SourceFilter.Disabled -> total - enabled
-        SourceFilter.Valid -> valid
-        SourceFilter.Invalid -> invalid
-        SourceFilter.Pending -> total - valid - invalid
-    }
-}
-
-/**
- * 书源管理页（极简白灰蓝精修版）：
- * - 空态：居中展示统一 EmptyState（「探索书源广场」+「手动导入」），不设顶栏
- * - 列表态：首行即概览条（启用统计 + 校验进度 + 书源广场 + 「更多」菜单：校验/导入/批量），下方状态筛选 + 按响应时间排序 + 轻量 AppSwitch
- * - 批量模式：勾选、全选、批量启用/禁用/校验所选/删除，带底部吸底操作栏
- */
+/** 按频道管理书源。是否在用只取决于当前书架关联，独立于启用状态和校验结果。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SourceScreen(
@@ -183,6 +146,8 @@ fun SourceScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var sources by remember { mutableStateOf(emptyList<BookSourceSummary>()) }
+    var booksBySource by remember { mutableStateOf(emptyMap<String, List<ShelfBookRef>>()) }
+    var openSourceUrl by remember { mutableStateOf<String?>(null) }
     var loadAttempt by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var loadFailed by remember { mutableStateOf(false) }
@@ -205,9 +170,11 @@ fun SourceScreen(
         }
     }
 
-    // 列表本地筛选与排序
-    var selectedFilter by remember { mutableStateOf(SourceFilter.All) }
-    var sortByRespondTime by remember { mutableStateOf(false) }
+    var onlyInUse by remember(selectedGroup) { mutableStateOf(false) }
+    var filters by remember(selectedGroup) { mutableStateOf(SourceFilters()) }
+    var order by remember { mutableStateOf(SourceOrder.Default) }
+    var showFilters by remember { mutableStateOf(false) }
+    var showSort by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val numberFormat = remember { NumberFormat.getIntegerInstance() }
 
@@ -238,9 +205,9 @@ fun SourceScreen(
     }
     val marketChannel = if (selectedGroup == SourceGroup.Comic) ContentChannel.Comic else ContentChannel.Novel
 
-    fun selectFilter(filter: SourceFilter) {
-        if (filter == selectedFilter) return
-        selectedFilter = filter
+    fun applyFilters(next: SourceFilters, inUse: Boolean = onlyInUse) {
+        filters = next
+        onlyInUse = inUse
         listState.requestScrollToItem(0)
     }
 
@@ -252,7 +219,6 @@ fun SourceScreen(
     fun selectGroup(group: SourceGroup) {
         if (group == selectedGroup) return
         selectedGroup = group
-        selectedFilter = SourceFilter.All
         exitSelection()
         listState.requestScrollToItem(0)
         when (group) {
@@ -278,20 +244,7 @@ fun SourceScreen(
         checkStates[url]?.let { it.ok == true && it.checkedAt >= checkStartedAt } == true
     }
     val groupUrlSet = remember(groupSources) { groupSources.map { it.bookSourceUrl }.toSet() }
-    val counts = remember(groupSources, checkStates) {
-        var enabled = 0
-        var valid = 0
-        var invalid = 0
-        groupSources.forEach { source ->
-            if (source.enabled) enabled++
-            when (checkStates[source.bookSourceUrl]?.ok) {
-                true -> valid++
-                false -> invalid++
-                null -> Unit
-            }
-        }
-        SourceCounts(groupSources.size, enabled, valid, invalid)
-    }
+    var resultDismissed by remember { mutableStateOf(false) }
     val checkRelevantToGroup = checkRunning || checkTargets.any { it in groupUrlSet }
     val batchResult = "可用 ${numberFormat.format(okCount)} · 失效 ${numberFormat.format(checkedCount - okCount)}"
     val batchProgress = "${numberFormat.format(checkedCount)} / ${numberFormat.format(checkTotal)}"
@@ -300,20 +253,25 @@ fun SourceScreen(
         checkRunning -> "校验中 $batchProgress"
         checkStopped -> "校验已停止 $batchProgress · $batchResult"
         checkedCount < checkTotal -> "校验中断 $batchProgress · $batchResult"
-        okCount == counts.valid && checkedCount - okCount == counts.invalid -> "校验完成"
-        else -> "本次校验完成 · $batchResult"
+        else -> "校验完成 · $batchResult"
     }
 
     LaunchedEffect(loadAttempt) {
         loading = true
         loadFailed = false
-        LegadoEngine.observeSourceSummaries().catch {
-            loadFailed = true
-            loading = false
-        }.collect {
-            sources = it
-            loading = false
-        }
+        val shelf = LegadoEngine.observeShelfBookRefs()
+            .map { books -> books.groupBy { it.sourceUrl } }
+            .flowOn(Dispatchers.Default)
+        combine(LegadoEngine.observeSourceSummaries(), shelf) { summaries, refs -> summaries to refs }
+            .catch {
+                loadFailed = true
+                loading = false
+            }
+            .collect { (summaries, refs) ->
+                sources = summaries
+                booksBySource = refs
+                loading = false
+            }
     }
 
     BackHandler(enabled = selecting) { exitSelection() }
@@ -342,6 +300,7 @@ fun SourceScreen(
         showCheckDialog = false
         checkTargets = targets.toSet()
         checkStartedAt = System.currentTimeMillis()
+        resultDismissed = false
         checkRunning = true
         checkStopped = false
         checkJob = scope.launch {
@@ -437,104 +396,98 @@ fun SourceScreen(
         }
     }
 
-    // 过滤与排序计算（仅作用于当前分栏）
-    val availableFilters = if (selecting) SourceFilter.entries else sourceListFilters
-    val sortedSources = remember(groupSources, sortByRespondTime) {
-        if (sortByRespondTime) groupSources.sortedBy { it.respondTime } else groupSources
+    val inUseSources = remember(groupSources, booksBySource) { groupSources.inUse(booksBySource) }
+    val scopeSources = if (onlyInUse) inUseSources else groupSources
+    val filterStates = if (filters.check != null) checkStates else emptyMap()
+    val displayedSources = remember(scopeSources, filters, order, booksBySource, filterStates) {
+        scopeSources.forDisplay(filters, order, booksBySource, filterStates)
     }
-    val displayedSources = remember(sortedSources, selectedFilter, checkStates) {
-        when (selectedFilter) {
-            SourceFilter.All -> sortedSources
-            SourceFilter.Enabled -> sortedSources.filter { it.enabled }
-            SourceFilter.Disabled -> sortedSources.filter { !it.enabled }
-            SourceFilter.Valid -> sortedSources.filter { checkStates[it.bookSourceUrl]?.ok == true }
-            SourceFilter.Invalid -> sortedSources.filter { checkStates[it.bookSourceUrl]?.ok == false }
-            SourceFilter.Pending -> sortedSources.filter { checkStates[it.bookSourceUrl]?.ok == null }
-        }
+    val displayedBookCount = remember(onlyInUse, displayedSources, booksBySource) {
+        if (onlyInUse) displayedSources.sumOf { booksBySource[it.bookSourceUrl].orEmpty().size } else 0
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.background)
-                .statusBarsPadding(),
-            contentPadding = PaddingValues(
-                start = PagePadding,
-                end = PagePadding,
-                top = PageTopPadding,
-                // 批量模式底部有吸底操作栏，预留空间避免最后一行被遮挡
-                bottom = if (selecting) 132.dp else ModuleSpacing,
-            ),
-        ) {
-            if (selecting) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "已选 ${selectedUrls.size}",
-                            style = AppType.largeTitle,
-                            color = colors.primaryText,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { exitSelection() }) {
-                            Text("取消", style = AppType.body, color = colors.accent)
+    Box(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = PageTopPadding)) {
+            if (!loading && !loadFailed && sources.isNotEmpty()) {
+                if (selecting) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("已选 ${selectedUrls.size}", style = AppType.moduleTitle, color = colors.primaryText,
+                            modifier = Modifier.weight(1f))
+                        TextButton(onClick = ::exitSelection) { Text("取消", color = colors.accent) }
+                    }
+                } else {
+                    SourceHeader(
+                        groups = availableGroups,
+                        selected = selectedGroup,
+                        onSelect = ::selectGroup,
+                        onOpenMarket = { onOpenMarket(marketChannel) },
+                        onCheck = { showCheckDialog = true },
+                        onImport = { showImportMenu = true },
+                        onBatchSelect = { selecting = true },
+                    )
+                }
+                if (groupSources.isNotEmpty()) {
+                    SourceListToolbar(
+                        total = groupSources.size,
+                        inUse = inUseSources.size,
+                        onlyInUse = onlyInUse,
+                        filters = filters,
+                        visibleCount = displayedSources.size,
+                        order = order,
+                        onScope = { applyFilters(SourceFilters(), it) },
+                        onFilter = { showFilters = true },
+                        onSort = { showSort = true },
+                        onRemoveFilter = { applyFilters(it) },
+                    )
+                    if (checkStatusText != null && !resultDismissed && !selecting) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(checkStatusText, style = AppType.caption, color = colors.secondaryText,
+                                modifier = Modifier.weight(1f))
+                            if (checkRunning) {
+                                TextButton(onClick = ::stopCheck) { Text("停止", color = colors.statusError) }
+                            } else {
+                                TextButton(onClick = { showFilters = true }) { Text("筛选", color = colors.accent) }
+                                IconButton(onClick = { resultDismissed = true }) {
+                                    Icon(Icons.Outlined.Close, "收起校验结果", Modifier.size(17.dp), tint = colors.secondaryText)
+                                }
+                            }
                         }
                     }
+                    Spacer(Modifier.height(6.dp))
                 }
             }
 
-            when {
-                loading -> Unit
-                loadFailed -> {
-                    item { Spacer(Modifier.height(HeaderBottomSpacing)) }
-                    item { ErrorCard(onRetry = { loadAttempt++ }) }
-                }
-                sources.isEmpty() -> {
-                    item {
-                        EmptyState(
-                            icon = Icons.AutoMirrored.Outlined.MenuBook,
-                            illustration = { SourceEmptyIllustration() },
-                            title = "还没有书源",
-                            description = "从书源广场一键导入合集\n或手动粘贴规则链接",
-                            modifier = Modifier.padding(top = 72.dp),
-                            actions = listOf(
-                                EmptyStateAction("探索书源广场", { onOpenMarket(marketChannel) }, isPrimary = true),
-                                EmptyStateAction("手动导入", { showImportMenu = true }),
-                            ),
-                        )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = if (selecting) 132.dp else ModuleSpacing),
+            ) {
+                when {
+                    loading -> Unit
+                    loadFailed -> {
+                        item { Spacer(Modifier.height(HeaderBottomSpacing)) }
+                        item { ErrorCard(onRetry = { loadAttempt++ }) }
                     }
-                    item {
-                        Spacer(Modifier.height(32.dp))
-                        QuickMarketEntryCard(onClick = { onOpenMarket(marketChannel) })
-                    }
-                }
-                else -> {
-                    // 顶部一级类型分栏：小说源 / 漫画源（如有音频或文件源再显示「其他」）
-                    if (!selecting) {
+                    sources.isEmpty() -> {
                         item {
-                            SourceGroupSegmentedBar(
-                                groups = availableGroups,
-                                selected = selectedGroup,
-                                countFor = { group ->
-                                    when (group) {
-                                        SourceGroup.Novel -> novelSources.size
-                                        SourceGroup.Comic -> comicSources.size
-                                        SourceGroup.Other -> otherSources.size
-                                    }
-                                },
-                                numberFormat = numberFormat,
-                                onSelect = ::selectGroup,
+                            EmptyState(
+                                icon = Icons.AutoMirrored.Outlined.MenuBook,
+                                illustration = { SourceEmptyIllustration() },
+                                title = "还没有书源",
+                                description = "从书源广场一键导入合集\n或手动粘贴规则链接",
+                                modifier = Modifier.padding(top = 72.dp),
+                                actions = listOf(
+                                    EmptyStateAction("探索书源广场", { onOpenMarket(marketChannel) }, isPrimary = true),
+                                    EmptyStateAction("手动导入", { showImportMenu = true }),
+                                ),
                             )
-                            Spacer(Modifier.height(10.dp))
+                        }
+                        item {
+                            Spacer(Modifier.height(32.dp))
+                            QuickMarketEntryCard(onClick = { onOpenMarket(marketChannel) })
                         }
                     }
-                    if (groupSources.isEmpty()) {
+                    groupSources.isEmpty() -> {
                         item {
                             EmptyState(
                                 icon = Icons.AutoMirrored.Outlined.MenuBook,
@@ -551,121 +504,63 @@ fun SourceScreen(
                                 ),
                             )
                         }
-                    } else {
-                        // 概览条：当前分栏的状态统计 + 书源广场 + 「更多」（校验/导入/批量）
-                        if (!selecting) {
-                            item {
-                                SourceOverviewBar(
-                                    title = selectedGroup.title,
-                                    counts = counts,
-                                    numberFormat = numberFormat,
-                                    checkStatus = checkStatusText,
-                                    selectedFilter = selectedFilter,
-                                    onCheckFilterClick = { filter ->
-                                        selectFilter(if (selectedFilter == filter) SourceFilter.All else filter)
+                    }
+                    displayedSources.isEmpty() -> item {
+                        val noUsage = onlyInUse && inUseSources.isEmpty()
+                        EmptyState(
+                            icon = Icons.Outlined.Search,
+                            title = if (noUsage) "暂无在用书源" else "没有匹配的书源",
+                            description = if (noUsage) "书架上还没有使用这类书源的书" else "试试其他筛选条件",
+                            modifier = Modifier.padding(top = 48.dp),
+                            actions = listOf(
+                                EmptyStateAction(if (noUsage) "查看全部书源" else "重置筛选", {
+                                    applyFilters(SourceFilters(), inUse = onlyInUse && !noUsage)
+                                }),
+                            ),
+                        )
+                    }
+                    else -> {
+                        itemsIndexed(displayedSources, key = { _, source -> source.bookSourceUrl }) { index, source ->
+                            val url = source.bookSourceUrl
+                            val select = {
+                                selectedUrls = if (url in selectedUrls) selectedUrls - url else selectedUrls + url
+                            }
+                            val isLast = index == displayedSources.lastIndex
+                            val square = CornerSize(0.dp)
+                            val top = if (index == 0) AppShapes.Large.topStart else square
+                            val bottom = if (isLast) AppShapes.Large.bottomStart else square
+                            val shape = RoundedCornerShape(
+                                topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom,
+                            )
+                            Column(Modifier.fillMaxWidth().clip(shape).background(colors.groupBackground)) {
+                                SourceRow(
+                                    source = source,
+                                    showTypeBadge = selectedGroup == SourceGroup.Other,
+                                    selecting = selecting,
+                                    selected = url in selectedUrls,
+                                    checkState = checkStates[url],
+                                    onToggle = { setEnabled(listOf(url), it) },
+                                    bookCount = booksBySource[url].orEmpty().size,
+                                    onSelect = select,
+                                    onShowBooks = { openSourceUrl = url },
+                                    onLongPress = {
+                                        if (selecting) select() else {
+                                            selecting = true
+                                            selectedUrls = setOf(url)
+                                        }
                                     },
-                                    onOpenMarket = { onOpenMarket(marketChannel) },
-                                    onCheck = { showCheckDialog = true },
-                                    onImport = { showImportMenu = true },
-                                    onBatchSelect = { selecting = true },
+                                )
+                                if (!isLast) HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = colors.divider,
+                                    modifier = Modifier.padding(horizontal = 14.dp),
                                 )
                             }
                         }
-                        // 状态筛选胶囊 + 响应排序开关
-                        item {
-                            Spacer(Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                availableFilters.forEach { filter ->
-                                    AppFilterChip(
-                                        label = "${filter.label} ${numberFormat.format(counts[filter])}",
-                                        selected = selectedFilter == filter,
-                                        onClick = { selectFilter(filter) },
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (sortByRespondTime) colors.accentSoft else colors.groupBackground)
-                                        .border(
-                                            0.5.dp,
-                                            if (sortByRespondTime) colors.accent else colors.cardBorder,
-                                            CircleShape,
-                                        )
-                                        .clickable { sortByRespondTime = !sortByRespondTime }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.Sort,
-                                        contentDescription = null,
-                                        tint = if (sortByRespondTime) colors.accent else colors.secondaryText,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = if (sortByRespondTime) "响应优先" else "默认序",
-                                        style = AppType.caption,
-                                        color = if (sortByRespondTime) colors.accent else colors.secondaryText,
-                                    )
-                                }
-                            }
-                        }
-                        item { Spacer(Modifier.height(12.dp)) }
-                        if (displayedSources.isEmpty()) {
-                            item {
-                                EmptyState(
-                                    icon = Icons.Outlined.Search,
-                                    title = "没有匹配的书源",
-                                    description = "当前筛选条件下没有书源，切换筛选条件试试",
-                                    modifier = Modifier.padding(top = 48.dp),
-                                    actions = listOf(
-                                        EmptyStateAction("重置筛选", {
-                                            selectFilter(SourceFilter.All)
-                                        }),
-                                    ),
-                                )
-                            }
-                        } else {
-                            itemsIndexed(displayedSources, key = { _, source -> source.bookSourceUrl }) { index, source ->
-                                val url = source.bookSourceUrl
-                                val select = {
-                                    selectedUrls = if (url in selectedUrls) selectedUrls - url else selectedUrls + url
-                                }
-                                val isLast = index == displayedSources.lastIndex
-                                val square = CornerSize(0.dp)
-                                val top = if (index == 0) AppShapes.Large.topStart else square
-                                val bottom = if (isLast) AppShapes.Large.bottomStart else square
-                                val shape = RoundedCornerShape(
-                                    topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom,
-                                )
-                                Column(Modifier.fillMaxWidth().clip(shape).background(colors.groupBackground)) {
-                                    SourceRow(
-                                        source = source,
-                                        showTypeBadge = selectedGroup == SourceGroup.Other,
-                                        selecting = selecting,
-                                        selected = url in selectedUrls,
-                                        checkState = checkStates[url],
-                                        onToggle = { setEnabled(listOf(url), it) },
-                                        onSelect = select,
-                                        onLongPress = {
-                                            if (selecting) select() else {
-                                                selecting = true
-                                                selectedUrls = setOf(url)
-                                            }
-                                        },
-                                    )
-                                    if (!isLast) HorizontalDivider(
-                                        thickness = 0.5.dp,
-                                        color = colors.divider,
-                                        modifier = Modifier.padding(start = 16.dp),
-                                    )
-                                }
+                        if (onlyInUse) item {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 15.dp), contentAlignment = Alignment.Center) {
+                                Text("${displayedSources.size} 个书源，共关联 $displayedBookCount 本书",
+                                    style = AppType.shelfBookAuthor, color = colors.secondaryText)
                             }
                         }
                     }
@@ -702,6 +597,37 @@ fun SourceScreen(
                     if (targets.isNotEmpty()) pendingDelete = targets
                 },
                 modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+
+    if (showFilters) {
+        SourceFilterSheet(
+            sources = scopeSources,
+            states = checkStates,
+            onlyInUse = onlyInUse,
+            current = filters,
+            onDismiss = { showFilters = false },
+            onApply = {
+                applyFilters(it)
+                showFilters = false
+            },
+        )
+    }
+    if (showSort) {
+        SourceSortSheet(order, onDismiss = { showSort = false }) {
+            order = it
+            showSort = false
+            listState.requestScrollToItem(0)
+        }
+    }
+    openSourceUrl?.let { url ->
+        val source = sources.firstOrNull { it.bookSourceUrl == url }
+        if (source != null) {
+            SourceBooksSheet(
+                sourceName = source.bookSourceName,
+                books = booksBySource[url].orEmpty(),
+                onDismiss = { openSourceUrl = null },
             )
         }
     }
@@ -756,9 +682,7 @@ fun SourceScreen(
                 LegadoEngine.clearSourceChecks()
                 checkTargets = emptySet()
                 checkStopped = false
-                if (selectedFilter == SourceFilter.Valid || selectedFilter == SourceFilter.Invalid) {
-                    selectFilter(SourceFilter.All)
-                }
+                if (filters.check != null) applyFilters(filters.copy(check = null))
             },
         )
     }
@@ -855,194 +779,11 @@ private fun QuickMarketEntryCard(onClick: () -> Unit) {
     }
 }
 
-/** 书源顶部类型分栏胶囊：小说源 / 漫画源（如有其他类型动态追加） */
 @Composable
-private fun SourceGroupSegmentedBar(
+private fun SourceHeader(
     groups: List<SourceGroup>,
     selected: SourceGroup,
-    countFor: (SourceGroup) -> Int,
-    numberFormat: NumberFormat,
     onSelect: (SourceGroup) -> Unit,
-) {
-    val colors = AppTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(CircleShape)
-            .background(colors.secondaryBackground)
-            .padding(3.dp),
-    ) {
-        groups.forEach { group ->
-            val active = group == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(CircleShape)
-                    .background(if (active) colors.cardBackground else Color.Transparent)
-                    .clickable { onSelect(group) }
-                    .padding(vertical = 8.dp, horizontal = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "${group.label} (${numberFormat.format(countFor(group))})",
-                    style = AppType.caption.copy(
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    ),
-                    color = if (active) colors.accent else colors.secondaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-/** 书脊总览与可点击的校验结果。 */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SourceOverviewBar(
-    title: String,
-    counts: SourceCounts,
-    numberFormat: NumberFormat,
-    checkStatus: String?,
-    selectedFilter: SourceFilter,
-    onCheckFilterClick: (SourceFilter) -> Unit,
-    onOpenMarket: () -> Unit,
-    onCheck: () -> Unit,
-    onImport: () -> Unit,
-    onBatchSelect: () -> Unit,
-) {
-    val colors = AppTheme.colors
-    val statuses = listOf(
-        SourceFilter.Valid to colors.statusOk,
-        SourceFilter.Invalid to colors.statusError,
-        SourceFilter.Pending to colors.secondaryText.copy(alpha = 0.65f),
-    )
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .groupCardSurface(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(title, style = AppType.bodyEmphasis, color = colors.primaryText)
-                    SourceSpines(counts.total, statuses.map { (filter, color) -> counts[filter] to color })
-                }
-                Text(
-                    text = "已启用 ${numberFormat.format(counts.enabled)} / ${numberFormat.format(counts.total)}",
-                    style = AppType.caption,
-                    color = colors.secondaryText,
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-            SourceOverviewActions(onOpenMarket, onCheck, onImport, onBatchSelect)
-        }
-        if (checkStatus != null) {
-            Text(
-                text = checkStatus,
-                style = AppType.caption,
-                color = colors.secondaryText,
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
-            )
-        }
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = colors.divider,
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 1.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-        ) {
-            statuses.forEach { (filter, color) ->
-                val label = buildAnnotatedString {
-                    append(filter.label)
-                    append(" ")
-                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-                        append(numberFormat.format(counts[filter]))
-                    }
-                }
-                val selected = selectedFilter == filter
-                Row(
-                    modifier = Modifier
-                        .heightIn(min = 32.dp)
-                        .widthIn(min = 48.dp)
-                        .clip(AppShapes.Small)
-                        .background(if (selected) colors.accent.copy(alpha = 0.10f) else Color.Transparent)
-                        .selectable(selected = selected, role = Role.Button, onClick = { onCheckFilterClick(filter) })
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                ) {
-                    Box(
-                        Modifier
-                            .size(width = 4.dp, height = 9.dp)
-                            .background(color, RoundedCornerShape(1.dp)),
-                    )
-                    Text(
-                        text = label,
-                        style = AppType.caption,
-                        color = if (selected) colors.accent else colors.primaryText,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SourceSpines(total: Int, segments: List<Pair<Int, Color>>) {
-    Canvas(Modifier.size(width = 62.dp, height = 12.dp)) {
-        if (total == 0 || size.width <= 0f) return@Canvas
-        if (total <= 20) {
-            val gap = minOf(0.8.dp.toPx(), size.width / (total * 2))
-            val spineWidth = (size.width - (total - 1) * gap) / total
-            var index = 0
-            for ((count, color) in segments) {
-                repeat(count) {
-                    val height = size.height - (index % 4).dp.toPx()
-                    drawRoundRect(
-                        color = color,
-                        topLeft = Offset(index * (spineWidth + gap), size.height - height),
-                        size = Size(spineWidth, height),
-                        cornerRadius = CornerRadius(0.8.dp.toPx()),
-                    )
-                    index++
-                }
-            }
-        } else {
-            val visibleSegments = segments.filter { (count, _) -> count > 0 }
-            // 给少量结果留出可见宽度，其余空间按占比分配。
-            val minimumWidth = minOf(2.dp.toPx(), size.width / visibleSegments.size)
-            val proportionalWidth = size.width - visibleSegments.size * minimumWidth
-            val height = 7.dp.toPx()
-            var left = 0f
-            for ((count, color) in visibleSegments) {
-                val width = minimumWidth + proportionalWidth * count / total
-                drawRect(
-                    color = color,
-                    topLeft = Offset(left, (size.height - height) / 2f),
-                    size = Size(width, height),
-                )
-                left += width
-            }
-        }
-    }
-}
-
-@Composable
-private fun SourceOverviewActions(
     onOpenMarket: () -> Unit,
     onCheck: () -> Unit,
     onImport: () -> Unit,
@@ -1050,38 +791,43 @@ private fun SourceOverviewActions(
 ) {
     val colors = AppTheme.colors
     var menuExpanded by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            modifier = Modifier
-                .widthIn(max = 128.dp)
-                .heightIn(min = 44.dp)
-                .clip(CircleShape)
-                .background(colors.accent.copy(alpha = 0.10f))
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (groups.size > 2) 12.dp else 18.dp),
+        ) {
+            groups.forEach { group ->
+                val active = group == selected
+                Box(
+                    Modifier.heightIn(min = 44.dp).selectable(active, role = Role.Tab) { onSelect(group) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = group.label,
+                        style = if (active) AppType.largeTitle.copy(fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                            else AppType.tab.copy(fontSize = 16.sp),
+                        color = if (active) colors.primaryText else colors.secondaryText,
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.heightIn(min = 44.dp)
+                .clip(AppShapes.Medium)
                 .clickable(role = Role.Button, onClick = onOpenMarket)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Storefront,
-                contentDescription = null,
-                tint = colors.accent,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = "书源广场",
-                style = AppType.caption.copy(fontWeight = FontWeight.Medium),
-                color = colors.accent,
-            )
+            Icon(Icons.Outlined.Explore, "书源广场", Modifier.size(20.dp), tint = colors.accent)
+            if (groups.size <= 2) {
+                Spacer(Modifier.width(5.dp))
+                Text("书源广场", style = AppType.body.copy(fontSize = 14.sp), color = colors.accent)
+            }
         }
         Box {
             IconButton(onClick = { menuExpanded = true }) {
-                Icon(
-                    imageVector = Icons.Outlined.MoreVert,
-                    contentDescription = "更多操作",
-                    tint = colors.secondaryText,
-                    modifier = Modifier.size(20.dp),
-                )
+                Icon(Icons.Outlined.MoreHoriz, "更多操作", Modifier.size(23.dp), tint = colors.primaryText)
             }
             DropdownMenu(
                 expanded = menuExpanded,
@@ -1191,6 +937,8 @@ private fun extractHost(url: String): String {
 @Composable
 private fun SourceRow(
     source: BookSourceSummary,
+    bookCount: Int,
+    onShowBooks: () -> Unit,
     showTypeBadge: Boolean,
     selecting: Boolean,
     selected: Boolean,
@@ -1203,11 +951,13 @@ private fun SourceRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 60.dp)
             .combinedClickable(
-                onClick = { if (selecting) onSelect() },
+                onClickLabel = if (selecting) "选择书源" else "查看在架书籍",
+                onClick = if (selecting) onSelect else onShowBooks,
                 onLongClick = onLongPress,
             )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -1236,30 +986,36 @@ private fun SourceRow(
             }
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(if (source.enabled) colors.statusOk else colors.divider),
-                )
-                Spacer(Modifier.width(6.dp))
                 Text(
-                    text = extractHost(source.bookSourceUrl),
-                    style = AppType.caption,
+                    text = remember(source.bookSourceUrl) { extractHost(source.bookSourceUrl) },
+                    style = AppType.shelfBookAuthor,
                     color = colors.secondaryText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (!selecting) {
-                    checkState?.let { state ->
-                        Spacer(Modifier.width(8.dp))
-                        CheckBadge(state)
-                    }
+                Text(" · ", style = AppType.shelfBookAuthor, color = colors.secondaryText)
+                if (checkState != null) {
+                    CheckBadge(checkState)
+                } else {
+                    Text("待校验", style = AppType.shelfBookAuthor, color = colors.secondaryText)
                 }
             }
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(8.dp))
+        val tint = if (bookCount > 0) colors.accent else colors.secondaryText
+        Row(
+            modifier = Modifier.widthIn(min = 62.dp).heightIn(min = 30.dp)
+                .background(if (bookCount > 0) colors.accentSoft else Color.Transparent, AppShapes.Medium)
+                .padding(horizontal = 7.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(Icons.AutoMirrored.Outlined.MenuBook, null, Modifier.size(16.dp), tint = tint)
+            Spacer(Modifier.width(4.dp))
+            Text("$bookCount 本", style = AppType.caption.copy(fontWeight = FontWeight.SemiBold), color = tint)
+        }
+        Spacer(Modifier.width(10.dp))
         if (selecting) {
             Checkbox(
                 checked = selected,
@@ -1273,6 +1029,9 @@ private fun SourceRow(
             AppSwitch(
                 checked = source.enabled,
                 onCheckedChange = onToggle,
+                modifier = Modifier.scale(0.84f).semantics {
+                    contentDescription = "${source.bookSourceName}，${if (source.enabled) "已启用" else "已禁用"}"
+                },
             )
         }
     }
@@ -1520,16 +1279,15 @@ private fun CheckBadge(state: SourceCheck.State) {
     val context = LocalContext.current
     val (text, color) = when {
         state.running -> "校验中·${state.stage?.label ?: "…"}" to colors.secondaryText
-        state.ok == true -> "可用 ${formatElapsed(state.elapsedMs)}" to colors.statusOk
+        state.ok == true -> formatElapsed(state.elapsedMs) to colors.statusOk
         state.timeout -> "超时" to colors.statusWarning
         state.ok == false -> "失效" to colors.statusError
-        else -> return
+        else -> "待校验" to colors.secondaryText
     }
     Box(
         modifier = Modifier
             .clip(AppShapes.Small)
-            .background(color.copy(alpha = 0.12f))
-            .clickable(enabled = !state.running) {
+            .clickable(enabled = !state.running && state.ok != null) {
                 val detail = buildString {
                     if (state.ok == false) {
                         state.stage?.let { append("失败阶段：${it.label}") }
@@ -1547,20 +1305,23 @@ private fun CheckBadge(state: SourceCheck.State) {
                 }
                 Toast.makeText(context, detail.ifBlank { text }, Toast.LENGTH_SHORT).show()
             }
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(vertical = 1.dp),
     ) {
         Text(
             text = text,
-            style = AppType.badge,
+            style = AppType.shelfBookAuthor,
             color = color,
             maxLines = 1,
         )
     }
 }
 
-/** 耗时显示：10 秒内留一位小数（慢源差异看得见），之后取整秒 */
-private fun formatElapsed(ms: Long): String =
-    if (ms < 10_000) "%.1fs".format(ms / 1000.0) else "${ms / 1000}s"
+/** 短响应显示毫秒，长耗时保留到秒。 */
+private fun formatElapsed(ms: Long): String = when {
+    ms < 1_000 -> "$ms ms"
+    ms < 10_000 -> "%.1f s".format(ms / 1000.0)
+    else -> "${ms / 1000} s"
+}
 
 /**
  * 8. 校验对话框：关键词 + 说明 + 开始/停止

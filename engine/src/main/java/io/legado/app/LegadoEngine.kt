@@ -9,6 +9,7 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourceSummary
 import io.legado.app.data.entities.SearchBook
+import io.legado.app.data.entities.ShelfBookRef
 import io.legado.app.help.DefaultData
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.isAudio
@@ -44,6 +45,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -393,6 +395,12 @@ object LegadoEngine {
     fun observeSourceSummaries(): Flow<List<BookSourceSummary>> {
         checkInit()
         return appDb.bookSourceDao.observeSummaries()
+    }
+
+    /** 已停用或校验失效的书源也可能有关联的在架书籍。 */
+    fun observeShelfBookRefs(): Flow<List<ShelfBookRef>> {
+        checkInit()
+        return appDb.bookDao.observeShelfBookRefs().distinctUntilChanged()
     }
 
     suspend fun setSourcesEnabled(urls: List<String>, enabled: Boolean) = withContext(Dispatchers.IO) {
