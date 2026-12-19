@@ -951,13 +951,13 @@ private fun SourceRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
+            .heightIn(min = 52.dp)
             .combinedClickable(
                 onClickLabel = if (selecting) "选择书源" else "查看在架书籍",
                 onClick = if (selecting) onSelect else onShowBooks,
                 onLongClick = onLongPress,
             )
-            .padding(horizontal = 14.dp, vertical = 5.dp),
+            .padding(horizontal = 14.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -984,7 +984,7 @@ private fun SourceRow(
                     }
                 }
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = remember(source.bookSourceUrl) { extractHost(source.bookSourceUrl) },
