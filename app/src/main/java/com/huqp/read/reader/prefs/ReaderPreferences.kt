@@ -21,8 +21,80 @@ enum class AppThemeMode(val label: String) {
     Dark("深色"),
 }
 
-/** 背景主题五档：纸白 / 米黄护眼 / 柔和暗黑 / 纯黑夜间 / 豆沙绿护眼（U11 追加在末尾，兼容已存值） */
-enum class BackgroundTheme { PaperWhite, WarmCream, SoftDark, PureBlack, EyeGreen }
+/**
+ * 背景主题六档：净白 / 纸质书 / 舒缓古纸 / 茶青护眼 / 暖炭深色 / 纯黑夜间（对齐 iOS `BackgroundTheme`）。
+ * 新增项追加在末尾，保持已存枚举名完全向后兼容。
+ */
+enum class BackgroundTheme(
+    val shortLabel: String,
+    val fullLabel: String,
+    val isDark: Boolean,
+) {
+    PaperWhite("净白", "净白浅色", false),
+    WarmCream("舒缓黄", "舒缓古纸", false),
+    SoftDark("暖炭", "暖炭深色", true),
+    PureBlack("纯黑", "纯黑夜间", true),
+    EyeGreen("护眼", "茶青护眼", false),
+    PaperBook("纸质", "纸质书", false),
+    ;
+
+    fun nextInCycle(): BackgroundTheme {
+        val idx = displayOrder.indexOf(this)
+        if (idx < 0) return PaperWhite
+        return displayOrder[(idx + 1) % displayOrder.size]
+    }
+
+    /** 当前主题下三档深浅微调的专属标签（对齐 iOS `BackgroundTheme.toneLabel`）。 */
+    fun toneLabel(tone: BackgroundTone): String = when (this) {
+        PaperWhite -> when (tone) {
+            BackgroundTone.Light -> "纯白"
+            BackgroundTone.Standard -> "柔白"
+            BackgroundTone.Deep -> "素白"
+        }
+        PaperBook -> when (tone) {
+            BackgroundTone.Light -> "亮白"
+            BackgroundTone.Standard -> "蒙肯"
+            BackgroundTone.Deep -> "轻型"
+        }
+        WarmCream -> when (tone) {
+            BackgroundTone.Light -> "明润"
+            BackgroundTone.Standard -> "舒缓"
+            BackgroundTone.Deep -> "古籍"
+        }
+        EyeGreen -> when (tone) {
+            BackgroundTone.Light -> "暖豆"
+            BackgroundTone.Standard -> "茶青"
+            BackgroundTone.Deep -> "深松"
+        }
+        SoftDark -> when (tone) {
+            BackgroundTone.Light -> "暖棕"
+            BackgroundTone.Standard -> "暖炭"
+            BackgroundTone.Deep -> "深炭"
+        }
+        PureBlack -> when (tone) {
+            BackgroundTone.Light -> "偏亮"
+            BackgroundTone.Standard -> "适中"
+            BackgroundTone.Deep -> "低眩"
+        }
+    }
+
+    companion object {
+        /** 面板与设置页展示顺序：净白 → 纸质 → 舒缓黄 → 护眼 → 暖炭 → 纯黑 */
+        val displayOrder: List<BackgroundTheme> = listOf(
+            PaperWhite, PaperBook, WarmCream, EyeGreen, SoftDark, PureBlack,
+        )
+    }
+}
+
+/** 背景深浅微调三档（与 [BackgroundTheme] 自由搭配，对齐 iOS `BackgroundTone`）。 */
+enum class BackgroundTone { Light, Standard, Deep }
+
+/** 纸张纹理强度：纯色无纹 / 轻柔纸纹 / 实体书纸（对齐 iOS `PaperTexture`）。 */
+enum class PaperTexture(val shortLabel: String, val fullLabel: String) {
+    None("无纹", "纯色无纹"),
+    Soft("轻柔", "轻柔纸纹"),
+    Book("实体", "实体书纸"),
+}
 
 /** 翻页模式：占位切页 / 仿真卷页（R3 攻坚） */
 enum class PageTurnMode { Slide, Curl }
@@ -32,6 +104,9 @@ data class ReaderSettings(
     val fontSize: Float = DEFAULT_FONT_SIZE,
     val lineSpacing: Float = DEFAULT_LINE_SPACING,
     val backgroundTheme: BackgroundTheme = BackgroundTheme.PaperWhite,
+    val backgroundTone: BackgroundTone = BackgroundTone.Standard,
+    val paperTexture: PaperTexture = PaperTexture.Book,
+    val pageVignette: Boolean = true,
     val pageTurnMode: PageTurnMode = PageTurnMode.Curl,
     /** 应用处于深色模式时，阅读背景是否自动切纯黑夜间 */
     val autoNightBySystem: Boolean = true,
@@ -183,6 +258,9 @@ class ReaderPreferences(private val context: Context) {
         val FONT_SIZE = floatPreferencesKey("font_size")
         val LINE_SPACING = floatPreferencesKey("line_spacing")
         val BACKGROUND_THEME = stringPreferencesKey("background_theme")
+        val BACKGROUND_TONE = stringPreferencesKey("background_tone")
+        val PAPER_TEXTURE = stringPreferencesKey("paper_texture")
+        val PAGE_VIGNETTE = booleanPreferencesKey("page_vignette")
         val PAGE_TURN_MODE = stringPreferencesKey("page_turn_mode")
         val AUTO_NIGHT = booleanPreferencesKey("auto_night_by_system")
         val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
@@ -196,6 +274,13 @@ class ReaderPreferences(private val context: Context) {
             backgroundTheme = p[Keys.BACKGROUND_THEME]
                 ?.let { runCatching { BackgroundTheme.valueOf(it) }.getOrNull() }
                 ?: BackgroundTheme.PaperWhite,
+            backgroundTone = p[Keys.BACKGROUND_TONE]
+                ?.let { runCatching { BackgroundTone.valueOf(it) }.getOrNull() }
+                ?: BackgroundTone.Standard,
+            paperTexture = p[Keys.PAPER_TEXTURE]
+                ?.let { runCatching { PaperTexture.valueOf(it) }.getOrNull() }
+                ?: PaperTexture.Book,
+            pageVignette = p[Keys.PAGE_VIGNETTE] ?: true,
             pageTurnMode = p[Keys.PAGE_TURN_MODE]
                 ?.let { runCatching { PageTurnMode.valueOf(it) }.getOrNull() }
                 ?: PageTurnMode.Curl,
@@ -224,6 +309,18 @@ class ReaderPreferences(private val context: Context) {
 
     suspend fun setBackgroundTheme(value: BackgroundTheme) {
         context.readerDataStore.edit { it[Keys.BACKGROUND_THEME] = value.name }
+    }
+
+    suspend fun setBackgroundTone(value: BackgroundTone) {
+        context.readerDataStore.edit { it[Keys.BACKGROUND_TONE] = value.name }
+    }
+
+    suspend fun setPaperTexture(value: PaperTexture) {
+        context.readerDataStore.edit { it[Keys.PAPER_TEXTURE] = value.name }
+    }
+
+    suspend fun setPageVignette(value: Boolean) {
+        context.readerDataStore.edit { it[Keys.PAGE_VIGNETTE] = value }
     }
 
     suspend fun setPageTurnMode(value: PageTurnMode) {

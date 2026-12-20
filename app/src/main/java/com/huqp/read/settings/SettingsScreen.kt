@@ -53,7 +53,9 @@ import androidx.compose.ui.unit.sp
 import coil3.SingletonImageLoader
 import com.huqp.read.reader.prefs.AppThemeMode
 import com.huqp.read.reader.prefs.BackgroundTheme
+import com.huqp.read.reader.prefs.BackgroundTone
 import com.huqp.read.reader.prefs.PageTurnMode
+import com.huqp.read.reader.prefs.PaperTexture
 import com.huqp.read.reader.prefs.ReaderPreferences
 import com.huqp.read.reader.prefs.ReaderSettings
 import com.huqp.read.reader.ui.paletteFor
@@ -77,13 +79,11 @@ import kotlin.math.abs
 /** 行距三档，与阅读器 Aa 面板保持一致 */
 private val lineSpacingOptions = listOf("紧凑" to 1.3f, "适中" to 1.5f, "宽松" to 1.9f)
 
-private val themeOptions = listOf(
-    BackgroundTheme.PaperWhite to "纸白",
-    BackgroundTheme.WarmCream to "米黄护眼",
-    BackgroundTheme.EyeGreen to "豆沙绿护眼",
-    BackgroundTheme.SoftDark to "柔和暗黑",
-    BackgroundTheme.PureBlack to "纯黑夜间",
-)
+private val themeOptions = BackgroundTheme.displayOrder.map { it to it.fullLabel }
+
+private val toneOptions = BackgroundTone.entries
+
+private val paperTextureOptions = PaperTexture.entries
 
 private val pageTurnOptions = listOf(
     PageTurnMode.Curl to "仿真卷页",
@@ -101,6 +101,8 @@ private enum class SettingPickerType {
     AppTheme,
     LineSpacing,
     ReaderBackground,
+    BackgroundTone,
+    PaperTexture,
     PageTurn,
 }
 
@@ -195,9 +197,7 @@ fun SettingsScreen(onCheckUpdate: () -> Unit = {}) {
                     label = "阅读背景",
                     onClick = { activePicker = SettingPickerType.ReaderBackground },
                 ) {
-                    val swatch = paletteFor(settings.backgroundTheme)
-                    val label = themeOptions
-                        .firstOrNull { it.first == settings.backgroundTheme }?.second ?: "纸白"
+                    val swatch = paletteFor(settings.backgroundTheme, settings.backgroundTone)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
@@ -214,8 +214,48 @@ fun SettingsScreen(onCheckUpdate: () -> Unit = {}) {
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        TrailingValueArrow(label)
+                        TrailingValueArrow(settings.backgroundTheme.fullLabel)
                     }
+                }
+                GroupDivider()
+                SettingRow(
+                    label = "背景色调",
+                    onClick = { activePicker = SettingPickerType.BackgroundTone },
+                ) {
+                    val toneSwatch = paletteFor(settings.backgroundTheme, settings.backgroundTone)
+                    val dotColor = if (settings.backgroundTheme == BackgroundTheme.PureBlack) {
+                        toneSwatch.text
+                    } else {
+                        toneSwatch.background
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                                .border(0.6.dp, colors.divider, CircleShape),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        TrailingValueArrow(settings.backgroundTheme.toneLabel(settings.backgroundTone))
+                    }
+                }
+                GroupDivider()
+                SettingRow(
+                    label = "纸张纹理",
+                    onClick = { activePicker = SettingPickerType.PaperTexture },
+                ) {
+                    TrailingValueArrow(settings.paperTexture.fullLabel)
+                }
+                GroupDivider()
+                SettingRow(
+                    label = "书页边晕",
+                    subtitle = "浅色背景叠加轻柔书页边缘光影",
+                ) {
+                    AppSwitch(
+                        checked = settings.pageVignette,
+                        onCheckedChange = { scope.launch { prefs.setPageVignette(it) } },
+                    )
                 }
                 GroupDivider()
                 SettingRow(
@@ -297,9 +337,27 @@ fun SettingsScreen(onCheckUpdate: () -> Unit = {}) {
             SettingPickerType.ReaderBackground -> Triple(
                 "阅读背景",
                 themeOptions.map { (theme, name) ->
-                    SheetOption(name, swatchColor = paletteFor(theme).background)
+                    SheetOption(name, swatchColor = paletteFor(theme, settings.backgroundTone).background)
                 },
                 themeOptions.indexOfFirst { it.first == settings.backgroundTheme },
+            )
+            SettingPickerType.BackgroundTone -> Triple(
+                "背景色调（${settings.backgroundTheme.shortLabel}）",
+                toneOptions.map { tone ->
+                    val tonePalette = paletteFor(settings.backgroundTheme, tone)
+                    val dotColor = if (settings.backgroundTheme == BackgroundTheme.PureBlack) {
+                        tonePalette.text
+                    } else {
+                        tonePalette.background
+                    }
+                    SheetOption(settings.backgroundTheme.toneLabel(tone), swatchColor = dotColor)
+                },
+                toneOptions.indexOf(settings.backgroundTone),
+            )
+            SettingPickerType.PaperTexture -> Triple(
+                "纸张纹理",
+                paperTextureOptions.map { SheetOption(it.fullLabel) },
+                paperTextureOptions.indexOf(settings.paperTexture),
             )
             SettingPickerType.PageTurn -> Triple(
                 "翻页方式",
@@ -321,6 +379,10 @@ fun SettingsScreen(onCheckUpdate: () -> Unit = {}) {
                             prefs.setLineSpacing(lineSpacingOptions[idx].second)
                         SettingPickerType.ReaderBackground ->
                             prefs.setBackgroundTheme(themeOptions[idx].first)
+                        SettingPickerType.BackgroundTone ->
+                            prefs.setBackgroundTone(toneOptions[idx])
+                        SettingPickerType.PaperTexture ->
+                            prefs.setPaperTexture(paperTextureOptions[idx])
                         SettingPickerType.PageTurn ->
                             prefs.setPageTurnMode(pageTurnOptions[idx].first)
                     }

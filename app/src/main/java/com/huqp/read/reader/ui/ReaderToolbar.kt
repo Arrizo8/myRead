@@ -44,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -52,7 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.huqp.read.reader.prefs.BackgroundTheme
+import com.huqp.read.reader.prefs.BackgroundTone
 import com.huqp.read.reader.prefs.PageTurnMode
+import com.huqp.read.reader.prefs.PaperTexture
 import com.huqp.read.reader.prefs.ReaderPreferences
 import com.huqp.read.reader.prefs.ReaderSettings
 import com.huqp.read.ui.theme.AppType
@@ -78,7 +81,7 @@ fun ReaderTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)
-            .background(palette.background.copy(alpha = 0.97f))
+            .background(palette.chromeBackground.copy(alpha = 0.97f))
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -152,7 +155,7 @@ fun ReaderBottomBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(palette.background.copy(alpha = 0.97f))
+            .background(palette.chromeBackground.copy(alpha = 0.97f))
             .padding(bottom = 8.dp),
     ) {
         // 三个入口
@@ -239,7 +242,7 @@ fun BoxScope.ReaderSettingsPanel(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(palette.background, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                .background(palette.chromeBackground, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                 .padding(horizontal = 20.dp, vertical = 16.dp),
         ) {
             // 字号：左右加减按钮调节
@@ -306,34 +309,95 @@ fun BoxScope.ReaderSettingsPanel(
                 }
             }
 
-            // 背景主题
+            // 背景主题（六档：净白 / 纸质 / 舒缓黄 / 护眼 / 暖炭 / 纯黑）
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(top = 12.dp),
             ) {
                 Text("背景", style = AppType.readerChrome, color = palette.secondary)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .padding(start = 16.dp)
                         .weight(1f)
                         .horizontalScroll(rememberScrollState()),
                 ) {
-                    listOf(
-                        BackgroundTheme.PaperWhite to "纸白",
-                        BackgroundTheme.WarmCream to "米黄",
-                        BackgroundTheme.EyeGreen to "豆沙绿",
-                        BackgroundTheme.SoftDark to "柔黑",
-                        BackgroundTheme.PureBlack to "纯黑",
-                    ).forEach { (theme, name) ->
+                    BackgroundTheme.displayOrder.forEach { theme ->
                         ThemeSwatch(
-                            name = name,
+                            name = theme.shortLabel,
                             theme = theme,
+                            tone = settings.backgroundTone,
                             selected = settings.backgroundTheme == theme,
                             palette = palette,
                             onClick = { scope.launch { prefs.setBackgroundTheme(theme) } },
                         )
                     }
+                }
+            }
+
+            // 色调微调（随当前背景切换专属三档）
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 10.dp),
+            ) {
+                Text("色调", style = AppType.readerChrome, color = palette.secondary)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .padding(start = 16.dp)
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    BackgroundTone.entries.forEach { tone ->
+                        ToneChip(
+                            theme = settings.backgroundTheme,
+                            tone = tone,
+                            selected = settings.backgroundTone == tone,
+                            palette = palette,
+                            onClick = { scope.launch { prefs.setBackgroundTone(tone) } },
+                        )
+                    }
+                }
+            }
+
+            // 纸感纹理 + 书页边晕（浅色背景生效，深色下仍可自由预设）
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 10.dp),
+            ) {
+                Text("纸感", style = AppType.readerChrome, color = palette.secondary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .padding(start = 16.dp)
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
+                        .alpha(if (palette.isDark) 0.58f else 1f),
+                ) {
+                    PaperTexture.entries.forEach { texture ->
+                        PanelChip(
+                            label = texture.shortLabel,
+                            selected = settings.paperTexture == texture,
+                            palette = palette,
+                            compact = true,
+                            onClick = { scope.launch { prefs.setPaperTexture(texture) } },
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 2.dp)
+                            .width(1.dp)
+                            .height(16.dp)
+                            .background(palette.secondary.copy(alpha = 0.25f)),
+                    )
+                    PanelChip(
+                        label = if (settings.pageVignette) "边晕 开" else "边晕 关",
+                        selected = settings.pageVignette,
+                        palette = palette,
+                        compact = true,
+                        onClick = { scope.launch { prefs.setPageVignette(!settings.pageVignette) } },
+                    )
                 }
             }
 
@@ -423,6 +487,7 @@ private fun PanelChip(
     label: String,
     selected: Boolean,
     palette: ReaderPalette,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) {
     Box(
@@ -441,9 +506,50 @@ private fun PanelChip(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = 6.dp),
     ) {
         Text(label, style = AppType.readerChrome, color = palette.text)
+    }
+}
+
+@Composable
+private fun ToneChip(
+    theme: BackgroundTheme,
+    tone: BackgroundTone,
+    selected: Boolean,
+    palette: ReaderPalette,
+    onClick: () -> Unit,
+) {
+    val preview = paletteFor(theme, tone)
+    val dotColor = if (theme == BackgroundTheme.PureBlack) preview.text else preview.background
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .background(
+                color = if (selected) palette.text.copy(alpha = 0.12f) else Color.Transparent,
+                shape = RoundedCornerShape(50),
+            )
+            .border(
+                width = 1.dp,
+                color = if (selected) palette.text else palette.secondary.copy(alpha = 0.4f),
+                shape = RoundedCornerShape(50),
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(11.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+                .border(0.7.dp, palette.secondary.copy(alpha = 0.45f), CircleShape),
+        )
+        Text(theme.toneLabel(tone), style = AppType.readerChrome, color = palette.text)
     }
 }
 
@@ -451,11 +557,12 @@ private fun PanelChip(
 private fun ThemeSwatch(
     name: String,
     theme: BackgroundTheme,
+    tone: BackgroundTone,
     selected: Boolean,
     palette: ReaderPalette,
     onClick: () -> Unit,
 ) {
-    val swatch = paletteFor(theme)
+    val swatch = paletteFor(theme, tone)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.clickable(
@@ -466,7 +573,7 @@ private fun ThemeSwatch(
     ) {
         Box(
             modifier = Modifier
-                .size(width = 52.dp, height = 36.dp)
+                .size(width = 50.dp, height = 34.dp)
                 .background(swatch.background, AppShapes.Medium)
                 .border(
                     width = if (selected) 2.dp else 1.dp,

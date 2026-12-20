@@ -72,7 +72,6 @@ import com.huqp.read.reader.model.ReaderBook
 import com.huqp.read.reader.library.OnlineLibrary
 import com.huqp.read.reader.pagination.ReaderPage
 import com.huqp.read.reader.pagination.TextPaginator
-import com.huqp.read.reader.prefs.BackgroundTheme
 import com.huqp.read.reader.prefs.PageTurnMode
 import com.huqp.read.reader.prefs.ReaderPreferences
 import com.huqp.read.reader.prefs.ReadingProgress
@@ -556,21 +555,9 @@ fun ReaderScreen(
                 palette = palette,
                 onShowToc = { catalogVisible = true },
                 onShowSettings = { settingsPanelVisible = true },
-                themeLabel = when (settings.backgroundTheme) {
-                    BackgroundTheme.PaperWhite -> "纸白"
-                    BackgroundTheme.WarmCream -> "米黄"
-                    BackgroundTheme.EyeGreen -> "豆沙绿"
-                    BackgroundTheme.SoftDark -> "柔黑"
-                    BackgroundTheme.PureBlack -> "纯黑"
-                },
+                themeLabel = settings.backgroundTheme.shortLabel,
                 onCycleTheme = {
-                    val next = when (settings.backgroundTheme) {
-                        BackgroundTheme.PaperWhite -> BackgroundTheme.WarmCream
-                        BackgroundTheme.WarmCream -> BackgroundTheme.EyeGreen
-                        BackgroundTheme.EyeGreen -> BackgroundTheme.SoftDark
-                        BackgroundTheme.SoftDark -> BackgroundTheme.PureBlack
-                        BackgroundTheme.PureBlack -> BackgroundTheme.PaperWhite
-                    }
+                    val next = settings.backgroundTheme.nextInCycle()
                     scope.launch { prefs.setBackgroundTheme(next) }
                 },
             )
@@ -654,7 +641,7 @@ private fun FullPage(
     Column(
         Modifier
             .fillMaxSize()
-            .background(palette.background),
+            .readerPaperBackground(palette),
     ) {
         // 页眉：左侧小字（章节名 / 书名）
         Box(

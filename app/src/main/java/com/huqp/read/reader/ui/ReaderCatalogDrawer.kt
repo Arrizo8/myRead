@@ -126,7 +126,7 @@ fun BoxScope.ReaderCatalogDrawer(
                 .width(drawerWidth)
                 .fillMaxHeight()
                 .background(
-                    palette.background,
+                    palette.chromeBackground,
                     RoundedCornerShape(topEnd = 18.dp, bottomEnd = 18.dp),
                 ),
         ) {
@@ -354,7 +354,7 @@ private fun CatalogFastScrollbar(
                     .widthIn(min = 100.dp, max = 220.dp)
                     .shadow(elevation = 4.dp, shape = AppShapes.Medium)
                     .clip(AppShapes.Medium)
-                    .background(palette.background)
+                    .background(palette.chromeBackground)
                     .border(0.8.dp, palette.secondary.copy(alpha = 0.22f), AppShapes.Medium)
                     .padding(horizontal = 12.dp, vertical = 7.dp),
             ) {
