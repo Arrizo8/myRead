@@ -119,7 +119,11 @@ private data class SheetOption(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onCheckUpdate: () -> Unit = {}) {
+fun SettingsScreen(
+    onCheckForUpdates: () -> Unit = {},
+    autoUpdateCheck: Boolean? = null,
+    onAutoUpdateCheck: (Boolean) -> Unit = {},
+) {
     val colors = AppTheme.colors
     val context = LocalContext.current
     val prefs = remember { ReaderPreferences(context.applicationContext) }
@@ -294,10 +298,16 @@ fun SettingsScreen(onCheckUpdate: () -> Unit = {}) {
                     )
                 }
                 GroupDivider()
-                SettingRow("检查更新", onClick = onCheckUpdate) {
+                SettingRow("检查更新", onClick = onCheckForUpdates) {
                     TrailingValueArrow("v$versionName")
                 }
                 GroupDivider()
+                if (autoUpdateCheck != null) {
+                    SettingRow("自动检查更新", subtitle = "每天最多检查一次，有新版本时提醒") {
+                        AppSwitch(checked = autoUpdateCheck, onCheckedChange = onAutoUpdateCheck)
+                    }
+                    GroupDivider()
+                }
                 SettingRow("开源致谢", onClick = { showCreditsDialog = true }) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,

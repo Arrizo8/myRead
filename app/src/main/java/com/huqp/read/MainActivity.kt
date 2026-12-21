@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -62,13 +63,15 @@ import com.huqp.read.ui.components.EmptyStateAction
 import com.huqp.read.ui.theme.AppTheme
 import com.huqp.read.ui.theme.MYReadTheme
 import com.huqp.read.update.UpdateDialogHost
-import com.huqp.read.update.rememberUpdateController
+import com.huqp.read.update.UpdateViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.IOException
 
 class MainActivity : ComponentActivity() {
+    private val updates by viewModels<UpdateViewModel>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -92,7 +95,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             MYReadTheme(darkTheme = darkTheme) {
-                AppNavHost()
+                AppNavHost(updates)
             }
         }
     }
@@ -134,7 +137,8 @@ private data class SourceSwitchRequest(
 )
 
 @Composable
-private fun AppNavHost() {
+private fun AppNavHost(updates: UpdateViewModel) {
+    val autoUpdateCheck by updates.autoCheck.collectAsState()
     var stack by remember { mutableStateOf(listOf<Route>(Route.Main)) }
     // 书架刷新信号：导入页每导一批书 +1，书架监听它重拉本地书库
     var importTick by remember { mutableStateOf(0) }
@@ -173,10 +177,6 @@ private fun AppNavHost() {
         BlankLoading()
         return
     }
-
-    // 应用内更新：冷启动静默检查（24h 节流），设置页「检查更新」手动触发
-    val updater = rememberUpdateController()
-    LaunchedEffect(Unit) { updater.autoCheck() }
 
     // 调试/自动化入口：`adb shell am start -n com.huqp.read/.MainActivity --es q 神通者`
     // 仅 debuggable 包生效——模拟器与 CI 输入不了中文，用它把关键词注入搜索框并直接开搜。
@@ -288,7 +288,9 @@ private fun AppNavHost() {
                 },
                 importTick = importTick,
                 onOpenMarket = { marketChannel -> push(Route.SourceMarket(marketChannel)) },
-                onCheckUpdate = { updater.checkByUser() },
+                onCheckForUpdates = { updates.session.check() },
+                autoUpdateCheck = autoUpdateCheck.takeIf { updates.configured },
+                onAutoUpdateCheck = updates::setAutoCheck,
             )
 
             Route.LocalImport -> LocalImportScreen(
@@ -418,9 +420,8 @@ private fun AppNavHost() {
             )
         }
     }
-
-    // 更新对话框挂在根组合上：任何页面（含阅读器）都能弹
-    UpdateDialogHost(updater)
+    // 后台检查即使有结果，也等离开阅读器后再提示。
+    if (stack.last() == Route.Main) UpdateDialogHost(updates)
 }
 
 /** 书籍查找结果：本地导入书 / 在线书均需异步加载 */

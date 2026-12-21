@@ -60,7 +60,7 @@ __pycache__/
 # 正式签名库（无扩展名，上面三条规则盖不住）—— 绝不能入库
 /1myread
 
-# ===== Release artifacts (publish-update.ps1) =====
+# ===== Release artifacts =====
 /dist/
 # Android Studio「Generate Signed APK」向导的默认输出目录（会写出过期旧包，不要入库）
 /app/release/

@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -22,6 +23,21 @@ val keystoreProps = Properties().apply {
     }
 }
 
+val updateRepository = providers.gradleProperty("myread.updateRepository").orElse("").get().trim()
+require(updateRepository.isEmpty() ||
+    updateRepository.matches(Regex("[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*"))
+) {
+    "myread.updateRepository 应为 GitHub 的 owner/repo"
+}
+val updateFeed = if (updateRepository.isEmpty()) "" else
+    "https://github.com/$updateRepository/releases/latest/download/update.json"
+val updateMirrors = providers.gradleProperty("myread.updateManifestMirrors").orElse("").get()
+    .split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+require(updateMirrors.size <= 8 && updateMirrors.all {
+    val uri = URI(it)
+    uri.scheme == "https" && !uri.host.isNullOrEmpty() && uri.userInfo == null && uri.fragment == null
+}) { "myread.updateManifestMirrors 最多支持 8 个 HTTPS 清单地址" }
+
 android {
     namespace = "com.huqp.read"
     compileSdk {
@@ -33,19 +49,12 @@ android {
         // htmlunit-core-js（Rhino fork）使用 MethodHandle.invoke，D8 要求 minSdk >= 26（legadoT 同款约束）
         minSdk = 26
         targetSdk = 36
-        // 发版必改：每次对外发包 versionCode +1（应用内更新靠它比较新旧）
         versionCode = 1
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        // 应用内更新清单地址（gradle.properties 的 myread.updateManifestUrl）
-        val updateUrl = (project.findProperty("myread.updateManifestUrl") as String?)
-            ?.trim()
-            .orEmpty()
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateUrl\"")
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateFeed\"")
+        buildConfigField("String", "UPDATE_MANIFEST_MIRRORS", "\"${updateMirrors.joinToString(",")}\"")
     }
 
     signingConfigs {
@@ -79,7 +88,6 @@ android {
     }
     buildFeatures {
         compose = true
-        // 应用内更新需要 BuildConfig.UPDATE_MANIFEST_URL
         buildConfig = true
     }
     packaging {
@@ -108,6 +116,10 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.ktx)
+    implementation(libs.okhttp)
+    implementation(libs.gson)
+    implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.datastore.preferences)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

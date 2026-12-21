@@ -1,19 +1,19 @@
 # MyRead（黄金屋）阅读器执行清单（P0–P8 ✅ · P9 待立项）
 
-> 下次对话直接说："读 READER_PLAN.md，从 P8 待办（签名发版）或 P9 立项开始"。
+> 下次对话直接说："读 READER_PLAN.md，从 P9 立项开始"。
 > 每完成一步：勾选 `- [x]` → `./gradlew assembleDebug` 构建验证 → 给用户看效果确认 → 再进下一步。
 
 ## 项目状态
 
 - P0 主题基座 ✅ / P1 书城首屏 ✅ / P2 四页骨架+导航 ✅ / P3 本地 TXT 导入+阅读 ✅
-- P4 书源引擎 ✅ / P5 UI 审美打磨 ✅ / P6 漫画阅读 ✅ / P7 书源校验 ✅ / **P8 应用内更新 + 搜索/书架补强 ✅**
+- P4 书源引擎 ✅ / P5 UI 审美打磨 ✅ / P6 漫画阅读 ✅ / P7 书源校验 ✅ / **P8 搜索/书架补强 ✅**
 - 技术栈：Compose（`com.huqp.read`），minSdk **26**（htmlunit-core-js 用 MethodHandle.invoke，D8 硬性要求），compileSdk 37
 - 应用名「黄金屋」（`res/values/strings.xml` 的 `app_name`）
-- 当前三页：**书架 / 书源 / 设置**（书城页已下线，搜书并入书架页，见 P8·V2）
+- 当前三页：**书架 / 书源 / 设置**（书城页已下线，搜书并入书架页，见 P8·V1）
 - 构建：`cd E:/Projects/Read/myRead && ./gradlew assembleDebug`（Git Bash 里用 `./gradlew`，不要 `cmd //c`）
 - 产物：`app/build/outputs/apk/debug/app-debug.apk`；签名 release 产物 `app/build/outputs/apk/release/app-release.apk`（无 `keystore.properties` 时退回 `app-release-unsigned.apk`）
   - 注意别拿错：`app/release/app-release.apk` 是 Android Studio「Generate Signed APK」向导的默认输出（一次性、易过期，`.gitignore` 已加 `/app/release/`），**发版只用 `app/build/outputs/` 下的**
-- **发版状态：签名链路已打通，更新链路已真机验证，尚未对外发版**。2026-12-01 用 `1myread` 产出签名包 `app/build/outputs/apk/release/app-release.apk`（9.46 MB，sha256 `f8cf25e6…d31510`），并在雷电模拟器（Android 9）完成 v1 → v2 覆盖升级端到端验证；`versionCode = 1` / `versionName = "1.0"`（对外发包前要 +1），`myread.updateManifestUrl` 仍为空（现包不带更新能力）。详见 P8·V6 与 P8 待办
+- **正式构建已配置签名**。2026-12-01 用 `1myread` 产出签名包 `app/build/outputs/apk/release/app-release.apk`（9.46 MB，sha256 `f8cf25e6…d31510`）。
   - 2026-11-30 实测复核（签名前）：`apksigner verify app-release-unsigned.apk` → `DOES NOT VERIFY / Missing META-INF/MANIFEST.MF`
   - 2026-12-01 签名后复核：`apksigner verify --print-certs` → `Verifies`（v2 scheme，v1/v3 未开）；证书 `C=CN, O=myRead, CN=myRead`，SHA-256 `f7c7b356…7fe4027`，RSA 2048；`zipalign -c 4` 通过；`aapt2 dump badging` 确认 `com.huqp.read` / versionCode 1 / minSdk 26 / targetSdk 36
   - **签名库：根目录 `1myread`（2568 字节，PKCS#12）就是既定的正式签名库**（用户 2026-11-30 确认）。它是 release 覆盖升级的唯一依据：
@@ -189,7 +189,7 @@
 - [x] **U2 · 书架书名改衬线**：`ShelfCell` 书名 `bookTitle`(15sp)、作者 `bookAuthor`(12sp)，落实「衬线只用于书名/作者」规则
 - [x] **U3 · 设置页去假数据**（`settings/SettingsScreen.kt` 重写）
   - 阅读偏好直连 DataStore：字号步进器（−/+）、行距下拉（紧凑/适中/宽松，与 Aa 面板同档）、阅读背景下拉、跟随系统夜间 Switch
-  - 版本号读 PackageInfo；删掉 128MB/检查更新/「Apple Books 风格阅读实验」等假条目；行尾箭头改 `KeyboardArrowRight` 图标
+  - 版本号读 PackageInfo；删掉 128MB/「Apple Books 风格阅读实验」等假条目；行尾箭头改 `KeyboardArrowRight` 图标
   - 翻页方式未展示：`PageTurnMode` 在 ReaderScreen 中尚无任何分支实现（见 U9）
 - [x] **U4 · 书架头部精简 + 点击区域**
   - `PageHeaderRow` 图标改 `IconButton`（40dp 圆形波纹，整体 +8dp 偏移让视觉右缘对齐页边距）
@@ -315,35 +315,12 @@
 - [x] **书名/作者栏导入三入口**（`ImportMenuSheet`）：网络导入（http 链接）/ JSON 粘贴 / **剪贴板一键识别**；JSON 对话框还支持「从本地文件选择…」；失败留在弹窗内提示
 - [x] **书源行内启停乐观更新**：开关即时反馈（先改本地列表实例再落库刷新），不必等 Room 往返
 
-## P8 · 应用内更新 + 搜索/书架补强（2026-11-23 ~ 11-24 完成，2026-11-30 补记）
+## P8 · 搜索/书架补强（2026-11-23 ~ 11-24 完成，2026-11-30 补记）
 
-> 起因：两件事撞在一起 —— ① 想把包发给朋友用，sideload 分发的 App 没有商店更新通道，必须自带「发现新版本」能力；
-> ② 实际用起来发现三个体验硬伤：搜索结果是按书源完成顺序上屏（看起来像按源分组，精确命中的书反而排在下面）、
-> 搜索到的书必须先加书架才能读、同书多源时书架会出现重复行。
-> 本轮全部代码已落地；最后一次 `assembleDebug` 产物为 11-24 16:46（晚于最后一次源码改动 11-23 22:31），**唯一未做的是签名与发版**（见待办）。
+> 此前搜索结果按书源完成顺序展示，精确命中的书容易排在后面。
+> 搜索到的书必须先加书架才能读，同书多源时书架还会出现重复行。
 
-### V1 · 应用内更新（APK 自更新）
-
-- [x] **V1.1 · 更新模块**（`app/src/main/java/com/huqp/read/update/`，7 个文件）
-  - `UpdateConfig`：清单 URL 由 `gradle.properties` 的 `myread.updateManifestUrl` 经 BuildConfig 注入；空值 = 该包不带更新能力；24h 自动检查间隔、10s 连接 / 20s 读取超时
-  - `UpdateManifest`：`update.json` 解析，字段名 camelCase / snake_case 双认（`versionCode`/`version_code`、`apkUrl`/`apk_url`/`download_url`…），支持 `force` 与 `minSupportedVersionCode`
-  - `UpdateChecker`：比 versionCode → 流式下载到 `cacheDir/update/myread-<versionCode>.apk`（先写 `.part` 再改名，100ms 节流上报进度）→ 三段校验（sha256 / 包名 / versionCode 与清单一致），任一不过即删包报错
-  - `ApkInstaller`：`canInstall()` 查「安装未知应用」授权 + `openInstallPermissionSettings()` 跳本 App 的授权页（老系统回落安全设置）+ FileProvider 交系统安装器；`res/xml/update_file_paths.xml` **只开放 `cacheDir/update/`** 一个目录
-  - `UpdateController`：状态机 `Idle → Checking → Available → Downloading → NeedInstallPermission → (安装)`，失败带 `RetryAction`（CHECK/DOWNLOAD/INSTALL）供对话框给重试按钮；`autoCheck()` 24h 节流 + 「稍后」过的版本不再自动弹
-  - `UpdatePrefs`：上次检查时间、「稍后」版本号（SharedPreferences）
-  - `UpdateDialog`：发现新版本 / 下载进度 / 权限申请 / 失败重试 / 已是最新；`force = true` 时无「稍后」且不可点外部关闭
-- [x] **V1.2 · 接线**
-  - `MainActivity.AppNavHost`：`rememberUpdateController()` + 冷启动 `LaunchedEffect { updater.autoCheck() }`；`UpdateDialogHost(updater)` 挂在根组合上（任何页面含阅读器都能弹）
-  - `MainScreen(onCheckUpdate)` → `SettingsScreen(onCheckUpdate)` → 设置页「关于 · 检查更新」
-  - `AndroidManifest` 加 `REQUEST_INSTALL_PACKAGES` + FileProvider（`${applicationId}.fileprovider`）
-- [x] **V1.3 · 发版工具与文档**
-  - `tools/publish-update.ps1` + `.bat`（纯 ASCII 规避 PowerShell 5.1 的 GBK 解析问题）：读 `versionCode`/`versionName` → `assembleRelease` → `apksigner` 验签 → `aapt2 dump badging` 校验 APK 的 versionCode 与清单一致（防止「永远提示没有更新」）→ 复制到 `dist/` + 算 size/sha256 + 写 `dist/update.json`
-  - `docs/应用内更新-发版与更新清单.md`：原理链路图、签名硬约束、发版三步、`update.json` 字段表、直链要求（90% 的坑）、托管方案对比、本地联调步骤、常见坑
-- [x] **V1.4 · 本地联调跑通**（模拟器 + `python -m http.server`，夹具在 `.tmp/updserve/`）
-  - `update.json`（versionCode 2 / 1.1 / sha256 已填）→ 冷启动弹「发现新版本 1.1 · 当前版本 1.0 → 1.1 · 更新说明 · 安装包 34.0 MB」（`.tmp/shot5.png`）
-  - 点「立即更新」→ 下载 → 系统安装器确认页（`.tmp/s_t5.png`，包名与图标正确，说明包名/版本校验通过）
-
-### V2 · 搜索相关度排序
+### V1 · 搜索相关度排序
 
 - [x] **S1 · 引擎侧排序**（`LegadoEngine.sortByRelevance` / `relevanceScore`）
   - 旧行为：结果按书源完成顺序上屏，一个源的结果连着出现，观感像「按书源分组」
@@ -359,7 +336,7 @@
   - 01：搜「神通者」—— 精确同名置顶，其后依次是包含「神通者」的书（背叛人间的神通者 / 神通寺 / 神通不朽），不再是按书源成块
   - 02：同一批前缀命中（神通渡世 / 神通纪元 / 神通如意传 / 神通异世录 / 神通镇万界）按书名长度与字典序稳定排列
 
-### V3 · 阅读器内「加入书架」
+### V2 · 阅读器内「加入书架」
 
 - [x] **B1 · 数据层**：`Book.onShelf` 字段（`@ColumnInfo(defaultValue = "1")`）+ Room **71 → 72 AutoMigration**（老数据默认 1 = 已在书架，不改变既有书架）
   - `BookDao`：`webBooks` / `hasUpdateBooks` 查询加 `onShelf = 1` 过滤；新增 `getWebBookByNameAuthor` / `listWebBooksByNameAuthor`
@@ -369,7 +346,7 @@
 - [x] **B3 · UI**：`ReaderToolbar.ReaderTopBar` 右侧三态 —— `null` 不占位 / `false` 可点的「加入书架」胶囊 / `true` 灰字「已加书架」
 - [x] **B4 · 验证截图**（`screenshots/search-rank/05`、`06`、`07`）
 
-### V4 · 书架「一本书一条」
+### V3 · 书架「一本书一条」
 
 - [x] **D1 · 入架去重**（`LegadoEngine.addSearchBookToShelf`，返回 `ShelfAddResult`）
   - 同 bookUrl 已存在 → **只补空字段**（封面/简介/最新章节/字数/kind/wordCount），绝不整行覆盖 —— 否则会把 `totalChapterNum` / `durChapter*` / `lastCheckCount` 冲成 0，下次检查更新会把整本都算成新章节、书架角标全亮
@@ -380,7 +357,7 @@
 - [x] **D4 · 删除连带**：`removeBook` 把同名同作者的**多源残留一起删**（书架只保留一条，删就删干净），返回全部 `bookUrl` 供调用方清进度
 - [x] **D5 · 验证截图**：`screenshots/search-rank/04`（书架一行、无重复）、`08`（加入书架后回到书架）
 
-### V5 · 追更（检查书源更新）
+### V4 · 追更（检查书源更新）
 
 - [x] **W1 · 引擎**：`LegadoEngine.checkBookUpdate(bookUrl)` → `BookUpdateInfo`（章节总数 / 新增数 / 最新章节标题与时间 / 检查时间）
   - 目录拉取失败返回 null（不写库不清缓存，书架静默忽略）
@@ -389,45 +366,15 @@
 - [x] **W2 · 角标语义**：`markUpdateSeen` 在进入阅读器时清 `lastCheckCount`（保留 `lastCheckTime`）；书架封面右上角强调色圆形数字徽标（>99 显示 99+，U5 已定的降噪样式），封面下「更新至 …」用强调色
 - [x] **W3 · 触发方式**：进书架自动检查一次（`STALE_CHECK_MS = 30 分钟` 限流，只查超期的书）+ 下拉刷新（`PullToRefreshBox`）全量检查；结果提示 3 秒自动消失
 
-### V6 · 真机端到端验证（2026-12-01，雷电模拟器）
+### V5 · 正式签名与启动验证（2026-12-01，雷电模拟器）
 
 设备：`emulator-5554`（model 25102RKBEC），**Android 9 / SDK 28**，1080×1920 @480dpi。
-夹具：`.tmp/e2e/`（`update.json` + v2 的 `myread-1.1.apk`），`python -m http.server 8000` + `adb reverse tcp:8000`。
-截图：`.tmp/verify/01-shelf.png` ~ `09-latest.png`。
 
 - [x] **签名包可装可跑**：`adb install -r app-release.apk` → Success；冷启动 3.0s，书架空态 / 搜索胶囊 / 三页签渲染正常
-- [x] **空清单地址兜底**：清单为空的包点「检查更新」→ 弹「更新失败 · 当前安装包未配置更新源（myread.updateManifestUrl 为空）」，**不崩**
-- [x] **冷启动静默检查**：v1（注入 `myread.updateManifestUrl`）重启后服务端收到 `GET /update.json`，弹「发现新版本 1.1 · 当前版本 1.0 → 1.1」+ 更新说明 + 安装包 9.5 MB
-- [x] **下载 + 校验**：点「立即更新」→ `GET /myread-1.1.apk` 流式下载 → sha256 / 包名 / versionCode 三段校验通过
-- [x] **拉起系统安装器**：Android 9 上直接弹出「你确定需要安装此应用吗」（说明 `REQUEST_INSTALL_PACKAGES` + FileProvider 路径正确，未额外拦「未知来源」）
-- [x] **覆盖升级成功**：安装后 `versionCode=2 / versionName=1.1`；`firstInstallTime=22:49` 未变、`lastUpdateTime=22:57` → **确认是覆盖安装，数据未清**
-- [x] **升级后可用**：启动正常，设置页底部显示 `MyRead 1.1`
-- [x] **已是最新**：对 versionCode=2 的包手动检查 → 弹「已是最新版本 · 当前版本 1.1 已是最新」
-- [x] **24h 节流**：再次冷启动，服务端 `GET /update.json` 计数 3 → 3（未重复请求）
-
-未覆盖：书架当时为空，**「书架/进度/书源内容保留」只验证了机制（firstInstallTime 未变），没验证实际数据**；`force=true`、`minSupportedVersionCode`、「稍后」后不弹未单独测（复用同一节流/状态开关）。
-
-> 测试用的 `versionCode=2` 是临时改在 `app/build.gradle.kts` 里的，**测完已还原为 1 / "1.0"**；设备上留的是 v2 测试包。`AGP 9` 不认 `-Pandroid.injected.version.code` 注入，要改版本只能改 build.gradle.kts。
-
-### P8 待办
-
 - [x] **签名（2026-12-01 完成）**
   - 签名库：根目录 **`1myread`**（用户确认，**只读使用，不要移动/改名/重生成/删除**）
   - `keystore.properties` 已建（`storeFile=1myread` + 密码/alias），`.gitignore` 已排除；`assembleRelease` 产出 `app-release.apk`，v2 签名校验通过，证书 `CN=myRead`
   - 注意：`1myread` 没有 `.jks` 扩展名，原来的 `*.jks` 规则盖不住它 —— 已在 `.gitignore` 补一条 `/1myread`（只加忽略规则，签名库本身原样未动）
-- [ ] **发版（签名已通，差三件事）**
-  - `versionCode` 从 1 改成 2（**唯一硬要求**：不 +1 的话装了 v1 的机器永远收不到更新提示），`versionName` 同步改号
-  - `myread.updateManifestUrl` 填上托管地址（Gitee raw / OSS / 自己的域名），否则包内更新功能等于关闭
-  - 跑 `tools/publish-update.bat -ApkBaseUrl <直链前缀> -ChangelogFile changelog.txt` 生成 `dist/` 的 APK + `update.json` 并上传
-  - 首次对外发包前定死 keystore：换库 = 老用户必须先卸载（数据全丢），`applicationId` 也不能变
-- [x] **真机/模拟器验收（2026-12-01 完成，见 P8·V6）**
-  - 旧 release 包 → 新 release 包覆盖安装链路（下载 → 校验 → 系统安装器 → 覆盖成功）已在 Android 9 模拟器跑通
-  - 冷启动静默检查、24h 节流、「已是最新」、空清单地址兜底均已验证
-  - 剩余未覆盖：书架有数据时的「进度/书源保留」、`force=true`、「稍后」后不弹
-- [ ] **已知简化**
-  - 更新下载无断点续传/差分（30MB 级当前没必要）
-  - 用 `ACTION_VIEW` 拉起安装器而非 `PackageInstaller` Session API（拿不到精确安装进度）
-  - `.tmp/updserve/myread-1.1.apk` 与 `.tmp/e2e/myread-1.1.apk` 都是**测试包**（后者是 release 签名但版本号是临时改的），**不能对外发**
 
 ## P9 · 待立项
 
@@ -471,7 +418,6 @@
 - 书封资源：`res/drawable-nodpi/cover_{jianlai,yede,fanren}.webp`；字体：`res/font/noto_serif_sc.ttf`
 - 漫画：解析 `engine/src/main/java/io/legado/app/model/comic/ComicContent.kt`，门面 `engine/.../LegadoEngine.kt`（`isImageBook`/`getComicChapter`/`fetchComicPage`），阅读器 `app/.../reader/ui/ComicReaderScreen.kt`，分流 `reader/library/OnlineLibrary.kt` + `MainActivity.kt`
 - 书源校验与管理：引擎 `engine/.../model/SourceCheck.kt`、`engine/.../data/entities/ShelfBookRef.kt`、`BookDao.observeShelfBookRefs` + 门面 `LegadoEngine.sourceCheckStates/checkSources/observeShelfBookRefs`；UI `app/.../source/SourceScreen.kt`、`SourceListModel.kt`（筛选/排序/在用统计）、`SourceListControls.kt`（工具栏/筛选与排序抽屉）、`SourceBooksSheet.kt`（在架书单抽屉）；本地夹具 `tools/source-check-fixture/`
-- 应用内更新：`app/.../update/`（`UpdateConfig` 清单地址 / `UpdateManifest` 解析 / `UpdateChecker` 下载校验 / `ApkInstaller` 拉起安装器 / `UpdateController` 状态机 / `UpdateDialog` UI / `UpdatePrefs` 节流）；FileProvider 路径 `res/xml/update_file_paths.xml`（只开 `cacheDir/update/`）；发版脚本 `tools/publish-update.ps1` + `.bat`；说明文档 `docs/应用内更新-发版与更新清单.md`
 - 搜索排序：`engine/.../LegadoEngine.kt` 的 `searchBook`（流式快照）/ `sortByRelevance` / `relevanceScore`；搜索 UI `app/.../bookshelf/BookSearch.kt`（`BookSearchState` / `BookSearchBar` / `BookSearchView`）
 - 书架去重与换源：`LegadoEngine.addSearchBookToShelf`（`ShelfAddResult`）/ `mergeBookInfo` / `carryOverUserData` / `removeBook` / `setBookOnShelf` / `isOnShelf` / `getCachedSearchBook` / `commitSourceSwitch`；DAO `BookDao.getWebBookByNameAuthor` / `listWebBooksByNameAuthor` / `trimNewlineInName`；进度迁移 `OnlineLibrary.addToShelf` / `addToShelfFromReader` / `switchSource` / `recoverSourceSwitch`；UI `reader/ui/SourceSwitchSheet.kt`
 - 追更与进度同步：`LegadoEngine.checkBookUpdate`（含 `previousChapterCount`）/ `markUpdateSeen` + `BookChapterList`（首拉只建基线）；进度重算 `ReadingProgress.resolveFraction/rebasedTo` + `ReaderPreferences.syncChapterCounts`；UI `BookshelfScreen`（`checkUpdates` / `PullToRefreshBox` / 封面角标 / 「更新至 …」）

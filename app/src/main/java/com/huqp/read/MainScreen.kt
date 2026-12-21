@@ -41,7 +41,9 @@ fun MainScreen(
     importTick: Int = 0,
     // 搜索态由路由壳层持有（进详情再返回不丢结果）；默认值仅供 Preview 使用
     searchState: BookSearchState = remember { BookSearchState() },
-    onCheckUpdate: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    autoUpdateCheck: Boolean? = null,
+    onAutoUpdateCheck: (Boolean) -> Unit = {},
 ) {
     val colors = AppTheme.colors
     Column(
@@ -70,7 +72,11 @@ fun MainScreen(
                     onSelectChannel = onSelectSourceChannel,
                     onOpenMarket = onOpenMarket,
                 )
-                else -> SettingsScreen(onCheckUpdate = onCheckUpdate)
+                else -> SettingsScreen(
+                    onCheckForUpdates = onCheckForUpdates,
+                    autoUpdateCheck = autoUpdateCheck,
+                    onAutoUpdateCheck = onAutoUpdateCheck,
+                )
             }
         }
         AppTabBar(selectedIndex = selectedTab, onSelect = onSelectTab)

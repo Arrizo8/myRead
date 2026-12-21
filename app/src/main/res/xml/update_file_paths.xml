@@ -1,8 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  应用内更新下载的 APK 通过 FileProvider 暴露给系统安装器。
-  只开放 cacheDir/update/ 一个目录，其他路径一律不共享。
--->
 <paths>
-    <cache-path name="update" path="update/" />
+    <cache-path name="updates" path="updates/" />
 </paths>
