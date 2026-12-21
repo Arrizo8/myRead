@@ -1,117 +1,107 @@
+<div align="center">
+
 # MyRead · 黄金屋
 
-黄金屋是一款使用 Kotlin 和 Jetpack Compose 开发的 Android 阅读器。可以在书架导入本地 TXT、搜索在线小说和漫画，在书源页导入、管理和校验 Legado 书源。阅读在线小说时可以切换书源。
+**一款使用 Kotlin 与 Jetpack Compose 打造的 Android 沉浸式阅读器**
 
-## 项目结构
+支持本地 TXT、Legado 书源在线小说与漫画阅读，专注纸书级排版质感与轻盈克制的阅读体验。
 
-[settings.gradle.kts](settings.gradle.kts) 注册了三个模块，依赖关系为 `app → engine → rhino`。
+[![Release](https://img.shields.io/github/v/release/Arrizo8/myRead?label=Release&color=2f6f4e)](https://github.com/Arrizo8/myRead/releases/latest)
+[![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?logo=android&logoColor=white)](https://github.com/Arrizo8/myRead/releases/latest)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 
-| 路径 | 用途 |
-| --- | --- |
-| [app/](app/) | Android 应用，包含书架、阅读器、本地导入、书源管理和应用内更新 |
-| [engine/](engine/) | Legado 书源引擎，负责搜索、规则解析、网络请求、章节缓存和 Room 数据库 |
-| [rhino/](rhino/) | 封装 Rhino，执行书源规则中的 JavaScript 脚本 |
-| [gradle/](gradle/) | Gradle Wrapper、构建用 JVM 配置和依赖版本管理 |
+[核心特性](#核心特性) · [下载安装](#下载安装) · [从源码构建](#从源码构建) · [项目架构](#项目架构) · [发布指南](docs/RELEASE.md) · [开源致谢](#开源致谢)
 
-开发进度、技术约定和历史验收记录见 [READER_PLAN.md](READER_PLAN.md)。
+</div>
 
-### 应用源码
+---
 
-以下路径相对于 [app/src/main/java/com/huqp/read/](app/src/main/java/com/huqp/read/)。
+## 核心特性
 
-| 路径 | 用途 |
-| --- | --- |
-| `MyReadApp.kt` | 应用启动时初始化书源引擎 |
-| `MainActivity.kt`、`MainScreen.kt` | 管理全屏页面跳转和书架、书源、设置三个主标签页 |
-| `bookshelf/`、`bookdetail/` | 书架、搜书、搜索结果和书籍详情 |
-| `source/` | 书源管理、校验结果、书源广场及内置合集列表 |
-| `localimport/` | 选择并导入本地 TXT 文件 |
-| `reader/library/` | 本地书库、TXT 编码检测与分章、在线书籍加载和换源 |
-| `reader/model/`、`reader/pagination/` | 阅读数据模型、正文排版和分页 |
-| `reader/ui/` | 小说与漫画阅读页面、目录、翻页动画和换源面板 |
-| `reader/prefs/` | 通过 DataStore 保存阅读进度和偏好 |
-| `settings/` | 应用设置页面 |
-| `ui/` | 公共组件、配色、主题和字体样式 |
-| [`update/`](app/src/main/java/com/huqp/read/update/) | 检查版本、下载安装包、校验文件和签名、调用 Android 安装器 |
+### 沉浸式纸书阅读
+- **精排正文**：使用思源宋体排版，支持两端对齐、首行缩进、字号与行距实时重排。
+- **双翻页模式**：支持**仿真卷页**与**水平平移**两种翻页动画，左右点击、边缘滑动与中间呼出工具栏。
+- **纸感视觉定制**：内置 **6 档阅读背景**（净白、纸质书、舒缓古纸、茶青护眼、暖炭深色、纯黑夜间），搭配 **3 档深浅色调微调**、**程序化纸张纹理**（无纹 / 轻柔纸纹 / 实体书纸）与**书页边晕**，支持跟随系统深色模式自动切换。
+- **高效目录导航**：目录抽屉自动定位当前章节，右侧支持可拖拽快速进度条。
 
-应用图标和名称等资源位于 [app/src/main/res/](app/src/main/res/)。本地 TXT 由 [BookLibrary.kt](app/src/main/java/com/huqp/read/reader/library/BookLibrary.kt) 和 [TxtImporter.kt](app/src/main/java/com/huqp/read/reader/library/TxtImporter.kt) 处理。在线书籍通过 [LegadoEngine.kt](engine/src/main/java/io/legado/app/LegadoEngine.kt) 调用书源引擎。
+### Legado 书源生态与在线阅读
+- **书源兼容**：内置基于经典架构与 HtmlUnit Rhino 的书源解析引擎，兼容常见 Legado 书源规则。
+- **便捷导入与管理**：支持书源广场一键导入、网络链接、JSON 粘贴、本地文件与剪贴板识别；提供在架书籍关联展示、状态筛选、响应时间排序与批量启停/删除。
+- **书源可用性校验**：支持四步链路实测（搜索 → 详情 → 目录 → 正文），自动记录响应耗时与失败原因。
+- **聚合搜索、追更与换源**：多源并发流式搜索并按相关度实时排序；支持书架一书一条去重、自动与下拉追更、按最新总章数动态重算进度，以及阅读中一键换源并自动迁移阅读进度。
 
-## 构建与测试
+### 漫画阅读与本地书库
+- **漫画阅读器**：自动识别漫画书源，支持竖屏连续滚动、按需缓存、离线重读、目录跳转与双击/捏合缩放。
+- **零权限本地 TXT 导入**：采用 Android SAF 目录树授权，仅访问所选文件夹，无需申请「管理所有文件」权限；内置编码自动识别与多套目录分章规则。
 
-构建需要 JDK 17 和 Android SDK Platform 37，应用最低支持 Android 8.0（API 26）。可用 Android Studio 打开项目根目录并同步 Gradle。本机 SDK 路径可在 `local.properties` 中通过 `sdk.dir` 指定。
+### 应用内更新
+- 支持通过 GitHub Releases 自动（每日一次，可在设置关闭）或手动检查更新。
+- 下载前后严格校验文件大小、SHA-256、包名、签名证书与递增版本号，优先通过 Android `PackageInstaller` 安装，异常时可一键回退系统安装器。
 
-在项目根目录用 PowerShell 构建调试包。
+---
+
+## 下载安装
+
+1. 前往 [Releases 页面](https://github.com/Arrizo8/myRead/releases/latest) 下载最新的 `myread-*.apk`。
+2. 要求系统版本为 **Android 8.0（API 26）及以上**。
+3. 安装完成后可在 **设置 → 检查更新** 中获取后续版本升级；同签名正式包覆盖安装会自动保留书架、书源与阅读进度。
+
+> [!NOTE]
+> 如果你此前安装过未内置更新源的早期版本，先手动用最新的正式签名包覆盖安装一次，之后即可直接在应用内检测并升级。
+
+---
+
+## 从源码构建
+
+### 环境要求
+- **JDK 17**
+- **Android SDK Platform 37**（在根目录 `local.properties` 中配置 `sdk.dir`）
+
+### 常用命令（PowerShell）
 
 ```powershell
+# 构建调试包（输出至 app/build/outputs/apk/debug/app-debug.apk）
 .\gradlew.bat :app:assembleDebug
-```
 
-调试包输出到 `app/build/outputs/apk/debug/app-debug.apk`。
+# 运行本地单元测试（搜索、换源、TXT 解析、分页、进度、主题与更新模块）
+.\gradlew.bat :app:testDebugUnitTest
 
-| 测试 | PowerShell 命令 | 覆盖内容 |
-| --- | --- | --- |
-| [本地单元测试](app/src/test/) | `.\gradlew.bat :app:testDebugUnitTest` | 搜索状态、换源章节匹配、TXT 读取、分页、阅读位置及应用更新 |
-| [设备测试](app/src/androidTest/) | `.\gradlew.bat :app:connectedDebugAndroidTest` | 章节缓存、旧版 TXT 目录索引和书源启用状态，需连接设备或启动模拟器 |
+# 运行设备仪器测试（需连接设备或模拟器）
+.\gradlew.bat :app:connectedDebugAndroidTest
 
-## 正式构建
-
-正式版通过 [Arrizo8/myRead 的 GitHub Releases](https://github.com/Arrizo8/myRead/releases) 分发。发布后续版本前，在 [app/build.gradle.kts](app/build.gradle.kts) 中递增 `versionCode` 并更新 `versionName`。仅构建带更新地址的正式包可运行以下命令，准备发版时则直接使用下方的发布脚本。
-
-```powershell
+# 构建带更新源配置的正式包
 .\gradlew.bat :app:assembleRelease '-Pmyread.updateRepository=Arrizo8/myRead'
 ```
 
-Release 构建从根目录的 `keystore.properties` 读取签名配置，产物位于 `app/build/outputs/apk/release/`。
+正式签名配置、发版脚本 [tools/publish-update.ps1](tools/publish-update.ps1)、备用镜像配置与发布验收流程请查看 **[发布与维护指南](docs/RELEASE.md)**。
 
-- 签名配置有效时生成 `app-release.apk`。
-- 配置文件缺失或 `storeFile` 为空时生成 `app-release-unsigned.apk`。
-- 已指定 `storeFile` 但签名库或密码无效时，构建会失败。
+---
 
-## 应用内更新与发布
+## 项目架构
 
-**更新地址在构建时传入。** 发布脚本默认使用 `Arrizo8/myRead`，应用从 `https://github.com/Arrizo8/myRead/releases/latest/download/update.json` 检查更新。首次发布包含 `update.json` 的正式 Release 后，该地址才可用。
+项目由三个 Gradle 模块组成，依赖关系为 `app → engine → rhino`：
 
-安装过未配置更新地址的版本时，请先用同包名（`com.huqp.read`）、同正式签名的新包手动覆盖安装一次，保留应用数据。此后可在「设置 → 检查更新」中升级。
+| 模块 | 职责 |
+| --- | --- |
+| [`app/`](app/) | Android 主应用，基于 Jetpack Compose 实现书架、搜索、本地导入、小说/漫画阅读器、书源管理、设置与应用内更新 |
+| [`engine/`](engine/) | Legado 书源引擎，负责规则解析、网络请求、章节与图片缓存、书源校验及 Room 数据库 |
+| [`rhino/`](rhino/) | 封装 `htmlunit-core-js`，为书源规则提供纯 Java 零 NDK 的 JavaScript 执行环境 |
 
-直接用 Gradle 构建时如省略 `-Pmyread.updateRepository`，应用不会自动检查更新，手动检查会提示未配置。可在正式构建命令中追加 `'-Pmyread.updateManifestMirrors=https://cdn.example.org/myread/update.json'`，多个备用清单地址用英文逗号分隔。
+完整的阶段演进记录、设计约定与源码文件索引见 [READER_PLAN.md](READER_PLAN.md)。
 
-### 生成发布文件
+---
 
-[发布脚本](tools/publish-update.ps1) 可以直接完成构建和打包。默认只在本地准备文件，无需 GitHub CLI。
+## 开源致谢
 
-```powershell
-.\tools\publish-update.ps1 -Changelog '优化阅读体验，修复部分书源问题'
-```
+本项目在实现过程中参考或使用了以下优秀开源项目：
 
-脚本会核对签名、包名、版本和更新地址。已构建相同配置的正式包时可用 `-SkipBuild`。同一版本号已有不同内容的 APK 时脚本会停止，避免误覆盖。多行说明可改用 `-ChangelogFile .\changelog.txt` 读取 UTF-8 文件。若自行分发，可用 `-Repository 'owner/repo'` 同时覆盖构建时的更新源和发布目标，仓库附件需支持匿名下载。
+- **Legado（阅读 3.0）** —— 书源规则体系、引擎设计与 TXT 分章规则参考
+- **legadoT** —— 经典结构与 Rhino 独立模块封装参考
+- **htmlunit-core-js** —— 书源 JavaScript 执行引擎
+- **ICU4J (`CharsetDetector`)** —— 本地 TXT 文件编码自动检测
+- **Jetpack Compose / Room / DataStore / OkHttp / Coil / Jsoup / Gson** —— UI、持久化、网络与解析基础设施
 
-| 文件 | 内容 |
-|---|---|
-| `dist/myread-<versionCode>.apk` | 签名正式包，最多 256 MiB |
-| `dist/update.json` | UTF-8 清单，最多 64 KiB，包含 `versionCode`、`versionName`、版本固定的 `apkUrl`、`sha256`、字节数 `size`、`changelog` 及备用地址数组 `mirrors` |
+## 免责声明
 
-如需国内镜像，可在发版脚本中同时传入两类备用地址。请先把示例替换为可用的 HTTPS 直链，并自行同步相同文件。每类最多 8 个，不在应用里预设第三方镜像。
-
-```powershell
-.\tools\publish-update.ps1 -ChangelogFile .\changelog.txt `
-    -ManifestMirrors @('https://cdn.example.org/myread/update.json') `
-    -Mirrors @('https://cdn.example.org/myread/myread-2.apk')
-```
-
-`-ManifestMirrors` 随构建写入应用，供下载清单失败时使用。`-Mirrors` 写入本版清单，供 APK 下载中断或校验失败时使用。新版本的 APK 和镜像应先就绪，再更新镜像清单。
-
-### 发布与验收
-
-在 [Arrizo8/myRead 的发布页](https://github.com/Arrizo8/myRead/releases/new) 选择与 APK 对应的源码提交，创建 `v<versionName>` 标签的正式 Release，将两个文件按原名上传并设为 Latest。例如 1.1 版、版本号 2 对应 `v1.1` 和 `myread-2.apk`。
-
-也可以安装 GitHub CLI，登录有权限的账号，对前面的脚本命令显式追加 `-Publish`。自动发版会在远端默认分支的最新提交上创建标签，请先确认该提交与打包源码一致。脚本不会推送源码，只有加上 `-Publish` 才会向 GitHub 发版。请勿将 GitHub 令牌或签名密码放入地址和清单。
-
-先手动安装带地址的低版本并记录阅读进度。发布同签名高版本后，在低版本的「设置 → 检查更新」中查看说明，下载并验证文件大小、SHA-256、包名、签名和版本号。授权安装未知应用后返回，点「继续安装」并确认系统弹窗。常规安装使用 PackageInstaller，会话失败时可以重试或选择「用系统安装器打开」。升级后核对版本、书架和阅读进度，再检查一次应显示已是最新版。
-
-已配置更新地址的包默认每天自动检查一次，可在设置中关闭。「稍后提醒」保留后续提示，「跳过此版本」只影响自动检查，仍可手动查看同一版本。
-
-## 版本管理与本机文件
-
-- 保留源码、资源、测试和 [Gradle Wrapper](gradle/wrapper/)（含 JAR）。[engine/schemas/](engine/schemas/) 保存各版本的 Room 数据库结构快照，迁移代码见 [DatabaseMigrations.kt](engine/src/main/java/io/legado/app/data/DatabaseMigrations.kt)。
-- **正式签名库 `1myread` 和 `keystore.properties` 请妥善保管并单独备份，切勿提交到 Git。** 后续覆盖升级需要沿用原签名。
-- [`.gitignore`](.gitignore) 已排除本机 SDK 配置、签名文件、各模块的 `build/`、`.gradle/`、`.gradle-home/`、`.kotlin/` 和个人 IDE 状态等文件。
+黄金屋仅是一款本地阅读工具与规则解析器，**不内置也不提供任何小说、漫画内容或商业服务**。所有在线内容均来自用户自行导入的第三方书源，请合理合法使用，尊重原作者与版权方权益。

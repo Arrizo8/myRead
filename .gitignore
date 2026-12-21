@@ -47,7 +47,8 @@ Desktop.ini
 # 本地验收截图、设计参考图和开发文档
 /screenshots/
 /design/
-/docs/
+/docs/*
+!/docs/RELEASE.md
 
 # ===== 本地脚本运行缓存 =====
 __pycache__/
