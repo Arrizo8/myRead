@@ -22,8 +22,9 @@ enum class AppThemeMode(val label: String) {
 }
 
 /**
- * 背景主题六档：净白 / 纸质书 / 舒缓古纸 / 茶青护眼 / 暖炭深色 / 纯黑夜间（对齐 iOS `BackgroundTheme`）。
- * 新增项追加在末尾，保持已存枚举名完全向后兼容。
+ * 背景主题精简四档：净白 / 番茄柔黄 / 茶青护眼 / 深色夜间（对齐 iOS `BackgroundTheme`）。
+ * 原「纸质书（PaperBook）」与「暖炭（SoftDark）」已分别并入「番茄柔黄」与「深色夜间」的色调档，
+ * 经 [fromStoredName] 保持旧版持久化存档 100% 向后兼容。
  */
 enum class BackgroundTheme(
     val shortLabel: String,
@@ -31,11 +32,9 @@ enum class BackgroundTheme(
     val isDark: Boolean,
 ) {
     PaperWhite("净白", "净白浅色", false),
-    WarmCream("舒缓黄", "舒缓古纸", false),
-    SoftDark("暖炭", "暖炭深色", true),
-    PureBlack("纯黑", "纯黑夜间", true),
+    WarmCream("柔黄", "番茄柔黄", false),
     EyeGreen("护眼", "茶青护眼", false),
-    PaperBook("纸质", "纸质书", false),
+    PureBlack("夜间", "深色夜间", true),
     ;
 
     fun nextInCycle(): BackgroundTheme {
@@ -51,38 +50,37 @@ enum class BackgroundTheme(
             BackgroundTone.Standard -> "柔白"
             BackgroundTone.Deep -> "素白"
         }
-        PaperBook -> when (tone) {
-            BackgroundTone.Light -> "亮白"
-            BackgroundTone.Standard -> "蒙肯"
-            BackgroundTone.Deep -> "轻型"
-        }
         WarmCream -> when (tone) {
-            BackgroundTone.Light -> "明润"
-            BackgroundTone.Standard -> "舒缓"
-            BackgroundTone.Deep -> "古籍"
+            BackgroundTone.Light -> "清浅"
+            BackgroundTone.Standard -> "柔黄"
+            BackgroundTone.Deep -> "暖黄"
         }
         EyeGreen -> when (tone) {
             BackgroundTone.Light -> "暖豆"
             BackgroundTone.Standard -> "茶青"
             BackgroundTone.Deep -> "深松"
         }
-        SoftDark -> when (tone) {
-            BackgroundTone.Light -> "暖棕"
-            BackgroundTone.Standard -> "暖炭"
-            BackgroundTone.Deep -> "深炭"
-        }
         PureBlack -> when (tone) {
-            BackgroundTone.Light -> "偏亮"
-            BackgroundTone.Standard -> "适中"
-            BackgroundTone.Deep -> "低眩"
+            BackgroundTone.Light -> "暖炭"
+            BackgroundTone.Standard -> "深炭"
+            BackgroundTone.Deep -> "纯黑"
         }
     }
 
     companion object {
-        /** 面板与设置页展示顺序：净白 → 纸质 → 舒缓黄 → 护眼 → 暖炭 → 纯黑 */
+        /** 面板与设置页展示顺序：净白 → 柔黄（番茄）→ 护眼 → 夜间 */
         val displayOrder: List<BackgroundTheme> = listOf(
-            PaperWhite, PaperBook, WarmCream, EyeGreen, SoftDark, PureBlack,
+            PaperWhite, WarmCream, EyeGreen, PureBlack,
         )
+
+        /** 兼容旧版 6 档存档：PaperBook → WarmCream，SoftDark → PureBlack */
+        fun fromStoredName(raw: String?): BackgroundTheme = when (raw) {
+            "PaperWhite" -> PaperWhite
+            "WarmCream", "PaperBook" -> WarmCream
+            "EyeGreen" -> EyeGreen
+            "PureBlack", "SoftDark" -> PureBlack
+            else -> PaperWhite
+        }
     }
 }
 
@@ -96,13 +94,22 @@ enum class PaperTexture(val shortLabel: String, val fullLabel: String) {
     Book("实体", "实体书纸"),
 }
 
-/** 翻页模式：占位切页 / 仿真卷页（R3 攻坚） */
-enum class PageTurnMode { Slide, Curl }
+/** 翻页模式：水平平移 / 仿真卷页 / 上下连续滚动 */
+enum class PageTurnMode { Slide, Curl, Scroll }
 
 /** 阅读偏好快照，阅读页据此实时重排 */
 data class ReaderSettings(
     val fontSize: Float = DEFAULT_FONT_SIZE,
+    /**
+     * 底层行高倍率（`lineHeightPx = fontSizePx * lineSpacing`）。
+     * UI 按 Office 单倍行距（`1.5 × 字号`）标定为 `1.0x`，范围 `0.8x ~ 2.0x`（底层 `1.20 ~ 3.00`）。
+     */
     val lineSpacing: Float = DEFAULT_LINE_SPACING,
+    /**
+     * 字符间距（相对 `em` 字宽比例，`letterSpacingPx = letterSpacing * emPx`）。
+     * 范围 `-0.10 ~ +0.50`（即 `-10% ~ +50%`，默认 `0.0` 标准字距）。
+     */
+    val letterSpacing: Float = DEFAULT_LETTER_SPACING,
     val backgroundTheme: BackgroundTheme = BackgroundTheme.PaperWhite,
     val backgroundTone: BackgroundTone = BackgroundTone.Standard,
     val paperTexture: PaperTexture = PaperTexture.Book,
@@ -113,13 +120,57 @@ data class ReaderSettings(
     /** 应用全局外观模式（跟随系统 / 浅色 / 深色） */
     val appThemeMode: AppThemeMode = AppThemeMode.System,
 ) {
+    /** 换算后的 Office 标定行距倍数（0.8x ~ 2.0x，1.0x = Office 单倍行距） */
+    val officeLineSpacing: Float
+        get() = ((lineSpacing / OFFICE_LINE_SPACING_BASE) * 10f)
+            .let { kotlin.math.round(it) / 10f }
+            .coerceIn(MIN_OFFICE_LINE_SPACING, MAX_OFFICE_LINE_SPACING)
+
     companion object {
         const val DEFAULT_FONT_SIZE = 17f
         const val MIN_FONT_SIZE = 14f
         const val MAX_FONT_SIZE = 26f
-        const val DEFAULT_LINE_SPACING = 1.5f
-        const val MIN_LINE_SPACING = 1.2f
-        const val MAX_LINE_SPACING = 2.2f
+
+        /** Office 默认单倍行距基准（中文 Word 默认五号字对齐网格 15.6pt / 10.5pt ≈ 1.50×字号） */
+        const val OFFICE_LINE_SPACING_BASE = 1.5f
+        const val DEFAULT_OFFICE_LINE_SPACING = 1.0f
+        const val MIN_OFFICE_LINE_SPACING = 0.8f
+        const val MAX_OFFICE_LINE_SPACING = 2.0f
+        const val OFFICE_LINE_SPACING_STEP = 0.1f
+
+        const val DEFAULT_LINE_SPACING = DEFAULT_OFFICE_LINE_SPACING * OFFICE_LINE_SPACING_BASE
+        const val MIN_LINE_SPACING = MIN_OFFICE_LINE_SPACING * OFFICE_LINE_SPACING_BASE
+        const val MAX_LINE_SPACING = MAX_OFFICE_LINE_SPACING * OFFICE_LINE_SPACING_BASE
+
+        const val DEFAULT_LETTER_SPACING = 0f
+        const val MIN_LETTER_SPACING = -0.10f
+        const val MAX_LETTER_SPACING = 0.50f
+        const val LETTER_SPACING_STEP = 0.05f
+
+        /** Office 倍数（0.8 ~ 2.0，步进 0.1）转底层字号行高倍率（1.20 ~ 3.00） */
+        fun lineSpacingFromOffice(officeMultiple: Float): Float {
+            val snapped = (kotlin.math.round(officeMultiple * 10f) / 10f)
+                .coerceIn(MIN_OFFICE_LINE_SPACING, MAX_OFFICE_LINE_SPACING)
+            return snapped * OFFICE_LINE_SPACING_BASE
+        }
+
+        /** 将字距吸附到 5% 步进并限制在合法范围 [-0.10, +0.50] */
+        fun snapLetterSpacing(value: Float): Float {
+            val steps = kotlin.math.round(value / LETTER_SPACING_STEP)
+            return (steps * LETTER_SPACING_STEP).coerceIn(MIN_LETTER_SPACING, MAX_LETTER_SPACING)
+        }
+
+        fun formatOfficeLineSpacing(officeMultiple: Float): String =
+            String.format(java.util.Locale.ROOT, "%.1fx", officeMultiple)
+
+        fun formatLetterSpacing(value: Float): String {
+            val pct = kotlin.math.round(value * 100f).toInt()
+            return when {
+                pct == 0 -> "标准"
+                pct > 0 -> "+$pct%"
+                else -> "$pct%"
+            }
+        }
     }
 }
 
@@ -257,6 +308,7 @@ class ReaderPreferences(private val context: Context) {
     private object Keys {
         val FONT_SIZE = floatPreferencesKey("font_size")
         val LINE_SPACING = floatPreferencesKey("line_spacing")
+        val LETTER_SPACING = floatPreferencesKey("letter_spacing")
         val BACKGROUND_THEME = stringPreferencesKey("background_theme")
         val BACKGROUND_TONE = stringPreferencesKey("background_tone")
         val PAPER_TEXTURE = stringPreferencesKey("paper_texture")
@@ -269,11 +321,13 @@ class ReaderPreferences(private val context: Context) {
 
     val settings: Flow<ReaderSettings> = context.readerDataStore.data.map { p ->
         ReaderSettings(
-            fontSize = p[Keys.FONT_SIZE] ?: ReaderSettings.DEFAULT_FONT_SIZE,
-            lineSpacing = p[Keys.LINE_SPACING] ?: ReaderSettings.DEFAULT_LINE_SPACING,
-            backgroundTheme = p[Keys.BACKGROUND_THEME]
-                ?.let { runCatching { BackgroundTheme.valueOf(it) }.getOrNull() }
-                ?: BackgroundTheme.PaperWhite,
+            fontSize = (p[Keys.FONT_SIZE] ?: ReaderSettings.DEFAULT_FONT_SIZE)
+                .coerceIn(ReaderSettings.MIN_FONT_SIZE, ReaderSettings.MAX_FONT_SIZE),
+            lineSpacing = (p[Keys.LINE_SPACING] ?: ReaderSettings.DEFAULT_LINE_SPACING)
+                .coerceIn(ReaderSettings.MIN_LINE_SPACING, ReaderSettings.MAX_LINE_SPACING),
+            letterSpacing = (p[Keys.LETTER_SPACING] ?: ReaderSettings.DEFAULT_LETTER_SPACING)
+                .coerceIn(ReaderSettings.MIN_LETTER_SPACING, ReaderSettings.MAX_LETTER_SPACING),
+            backgroundTheme = BackgroundTheme.fromStoredName(p[Keys.BACKGROUND_THEME]),
             backgroundTone = p[Keys.BACKGROUND_TONE]
                 ?.let { runCatching { BackgroundTone.valueOf(it) }.getOrNull() }
                 ?: BackgroundTone.Standard,
@@ -304,6 +358,16 @@ class ReaderPreferences(private val context: Context) {
             it[Keys.LINE_SPACING] = value.coerceIn(
                 ReaderSettings.MIN_LINE_SPACING, ReaderSettings.MAX_LINE_SPACING,
             )
+        }
+    }
+
+    suspend fun setOfficeLineSpacing(officeMultiple: Float) {
+        setLineSpacing(ReaderSettings.lineSpacingFromOffice(officeMultiple))
+    }
+
+    suspend fun setLetterSpacing(value: Float) {
+        context.readerDataStore.edit {
+            it[Keys.LETTER_SPACING] = ReaderSettings.snapLetterSpacing(value)
         }
     }
 

@@ -2,25 +2,34 @@ package com.huqp.read.bookdetail
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +43,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.huqp.read.offline.BookDownloadTask
+import com.huqp.read.offline.DownloadTaskStatus
+import com.huqp.read.offline.OfflineCacheSheet
+import com.huqp.read.offline.OfflineDownloadManager
+import com.huqp.read.reader.library.OnlineLibrary
 import com.huqp.read.reader.model.Chapter
 import com.huqp.read.reader.model.ReaderBook
 import com.huqp.read.reader.prefs.ReadingProgress
@@ -45,6 +59,7 @@ import com.huqp.read.ui.components.SubPageTopBar
 import com.huqp.read.ui.theme.AppTheme
 import com.huqp.read.ui.theme.AppType
 import com.huqp.read.ui.theme.MYReadTheme
+import io.legado.app.LegadoEngine
 import kotlinx.coroutines.launch
 
 /**
@@ -62,11 +77,27 @@ fun BookDetailScreen(
     onBack: () -> Unit,
     onRead: () -> Unit,
     onReadChapter: (Int) -> Unit,
+    onOpenOfflineManager: (() -> Unit)? = null,
+    onShelfChanged: (() -> Unit)? = null,
 ) {
     val colors = AppTheme.colors
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var reverseOrder by rememberSaveable(book.id) { mutableStateOf(false) }
+    var showCacheSheet by remember { mutableStateOf(false) }
+
+    val tasksMap by OfflineDownloadManager.tasks.collectAsState()
+    val cacheVersion by OfflineDownloadManager.cacheVersion.collectAsState()
+    val activeTask = tasksMap[book.id]
+    var cachedChapters by remember(book.id) { mutableStateOf<Set<Int>>(emptySet()) }
+
+    LaunchedEffect(book.id, book.isOnline, cacheVersion) {
+        if (book.isOnline && OnlineLibrary.isOnlineId(book.id)) {
+            cachedChapters = runCatching {
+                LegadoEngine.getCachedChapterIndices(OnlineLibrary.bookUrlOf(book.id))
+            }.getOrDefault(emptySet())
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -85,15 +116,32 @@ fun BookDetailScreen(
                 bottom = ModuleSpacing,
             ),
         ) {
-            item { Header(book = book, progress = progress) }
+            item {
+                Header(
+                    book = book,
+                    progress = progress,
+                    cachedCount = if (book.isOnline) cachedChapters.size else 0,
+                )
+            }
             item { Spacer(Modifier.height(ModuleSpacing)) }
-            item { ReadButton(book = book, progress = progress, onRead = onRead) }
+            item {
+                ActionButtonsRow(
+                    book = book,
+                    progress = progress,
+                    downloadTask = activeTask,
+                    onRead = onRead,
+                    onCacheClick = if (book.isOnline) {
+                        { showCacheSheet = true }
+                    } else null,
+                )
+            }
             item { Spacer(Modifier.height(ModuleSpacing)) }
             item { IntroSection(book = book) }
             item { Spacer(Modifier.height(ModuleSpacing)) }
             item {
                 CatalogHeader(
                     chapterCount = book.chapterCount,
+                    cachedCount = if (book.isOnline) cachedChapters.size else null,
                     unit = if (book.isComic) "话" else "章",
                     reverseOrder = reverseOrder,
                     hasProgress = progress != null && book.chapterCount > 0,
@@ -115,17 +163,29 @@ fun BookDetailScreen(
                 CatalogRow(
                     chapter = book.chapter(index),
                     isCurrent = index == progress?.chapterIndex,
+                    isCached = if (book.isOnline) (index in cachedChapters) else null,
                     showDivider = pos < book.chapterCount - 1,
                     onClick = { onReadChapter(index) },
                 )
             }
         }
     }
+
+    if (showCacheSheet && book.isOnline) {
+        OfflineCacheSheet(
+            book = book,
+            currentChapterIndex = progress?.chapterIndex ?: 0,
+            cachedCount = cachedChapters.size,
+            onDismiss = { showCacheSheet = false },
+            onOpenOfflineManager = onOpenOfflineManager,
+            onAutoAddedToShelf = onShelfChanged,
+        )
+    }
 }
 
-/** 头部：大书封（唯一允许投影的焦点位）+ 衬线书名/作者 + 进度信息 */
+/** 头部：大书封（唯一允许投影的焦点位）+ 衬线书名/作者 + 进度与缓存信息 */
 @Composable
-private fun Header(book: ReaderBook, progress: ReadingProgress?) {
+private fun Header(book: ReaderBook, progress: ReadingProgress?, cachedCount: Int = 0) {
     val colors = AppTheme.colors
     Row(modifier = Modifier.fillMaxWidth()) {
         BookCoverAuto(
@@ -199,16 +259,26 @@ private fun Header(book: ReaderBook, progress: ReadingProgress?) {
                     color = colors.accent,
                 )
             }
+            if (book.isOnline && cachedCount > 0) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "离线已缓存 $cachedCount $unit",
+                    style = AppType.caption,
+                    color = colors.statusOk,
+                )
+            }
         }
     }
 }
 
-/** 立即阅读 / 继续阅读胶囊按钮 */
+/** 立即/继续阅读主胶囊 + 在线书「离线缓存」次胶囊（下载中内联展示进度条） */
 @Composable
-private fun ReadButton(
+private fun ActionButtonsRow(
     book: ReaderBook,
     progress: ReadingProgress?,
+    downloadTask: BookDownloadTask?,
     onRead: () -> Unit,
+    onCacheClick: (() -> Unit)?,
 ) {
     val colors = AppTheme.colors
     val label = if (progress == null || book.chapterCount <= 0) {
@@ -216,22 +286,80 @@ private fun ReadButton(
     } else {
         "继续阅读 · ${book.chapter(progress.chapterIndex.coerceIn(0, book.chapterCount - 1)).title}"
     }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .clip(CircleShape)
-            .background(colors.accent)
-            .clickable(onClick = onRead),
-        contentAlignment = Alignment.Center,
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = label,
-            style = AppType.bodyEmphasis,
-            color = colors.onAccent,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .clip(CircleShape)
+                .background(colors.accent)
+                .clickable(onClick = onRead)
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = AppType.bodyEmphasis,
+                color = colors.onAccent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (onCacheClick != null) {
+            val isActive = downloadTask != null && downloadTask.isActiveOrPaused
+            val cacheLabel = when (downloadTask?.status) {
+                DownloadTaskStatus.Downloading -> "${downloadTask.completedCount}/${downloadTask.totalCount}"
+                DownloadTaskStatus.Paused -> "已暂停"
+                DownloadTaskStatus.Failed -> "重试缓存"
+                else -> "离线缓存"
+            }
+            Box(
+                modifier = Modifier
+                    .height(48.dp)
+                    .clip(CircleShape)
+                    .background(colors.cardBackground)
+                    .border(0.8.dp, if (isActive) colors.accent else colors.cardBorder, CircleShape)
+                    .clickable(onClick = onCacheClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isActive) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .align(Alignment.CenterStart),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(downloadTask.progress)
+                                .fillMaxHeight()
+                                .background(colors.accentSoft),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudDownload,
+                        contentDescription = null,
+                        tint = if (isActive) colors.accent else colors.primaryText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = cacheLabel,
+                        style = AppType.caption.copy(fontWeight = FontWeight.Medium),
+                        color = if (isActive) colors.accent else colors.primaryText,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -284,10 +412,11 @@ private fun IntroSection(book: ReaderBook) {
 
 private const val COLLAPSED_INTRO_LINES = 3
 
-/** 目录模块标题行：章数 + 定位当前章 + 正序/倒序切换 */
+/** 目录模块标题行：章数 + 已缓存数 + 定位当前章 + 正序/倒序切换 */
 @Composable
 private fun CatalogHeader(
     chapterCount: Int,
+    cachedCount: Int? = null,
     unit: String = "章",
     reverseOrder: Boolean,
     hasProgress: Boolean,
@@ -306,7 +435,11 @@ private fun CatalogHeader(
         )
         Spacer(Modifier.width(8.dp))
         Text(
-            text = "共 $chapterCount $unit",
+            text = if (cachedCount != null && cachedCount > 0) {
+                "共 $chapterCount $unit · 已缓 $cachedCount"
+            } else {
+                "共 $chapterCount $unit"
+            },
             style = AppType.caption,
             color = colors.secondaryText,
         )
@@ -335,11 +468,12 @@ private fun CatalogHeader(
     Spacer(Modifier.height(4.dp))
 }
 
-/** 目录单行：当前读到的章高亮，点击直接跳章阅读 */
+/** 目录单行：当前读到的章高亮，在线书显示已缓标识，点击直接跳章阅读 */
 @Composable
 private fun CatalogRow(
     chapter: Chapter,
     isCurrent: Boolean,
+    isCached: Boolean? = null,
     showDivider: Boolean,
     onClick: () -> Unit,
 ) {
@@ -356,7 +490,11 @@ private fun CatalogRow(
             Text(
                 text = chapter.title,
                 style = if (isCurrent) AppType.bodyEmphasis else AppType.body,
-                color = if (isCurrent) colors.accent else colors.primaryText,
+                color = when {
+                    isCurrent -> colors.accent
+                    isCached == false -> colors.secondaryText
+                    else -> colors.primaryText
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -367,6 +505,18 @@ private fun CatalogRow(
                     text = "读至此处",
                     style = AppType.caption,
                     color = colors.accent,
+                )
+            }
+            if (isCached == true) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "已缓",
+                    style = AppType.badge,
+                    color = colors.accent,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.accentSoft)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
         }

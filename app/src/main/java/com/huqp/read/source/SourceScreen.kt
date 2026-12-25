@@ -134,6 +134,15 @@ private enum class SourceGroup(
     Other("其他", "其他书源", null),
 }
 
+private data class GroupCheckSession(
+    val targets: Set<String> = emptySet(),
+    val startedAt: Long = 0L,
+    val running: Boolean = false,
+    val stopped: Boolean = false,
+    val resultDismissed: Boolean = false,
+    val job: Job? = null,
+)
+
 /** 按频道管理书源。是否在用只取决于当前书架关联，独立于启用状态和校验结果。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -228,30 +237,26 @@ fun SourceScreen(
         }
     }
 
-    // ===== 书源可用性校验（搜索 → 详情 → 目录 → 正文，四步全过才算可用） =====
+    // ===== 书源可用性校验（搜索 → 详情 → 目录 → 正文，四步全过才算可用，按分类独立会话） =====
     val checkStates by LegadoEngine.sourceCheckStates.collectAsState()
     var showCheckDialog by remember { mutableStateOf(false) }
-    var checkTargets by remember { mutableStateOf(emptySet<String>()) }
-    var checkStartedAt by remember { mutableStateOf(0L) }
-    var checkRunning by remember { mutableStateOf(false) }
-    var checkStopped by remember { mutableStateOf(false) }
-    var checkJob by remember { mutableStateOf<Job?>(null) }
-    val checkTotal = checkTargets.size
-    val checkedCount = checkTargets.count { url ->
-        checkStates[url]?.let { !it.running && it.checkedAt >= checkStartedAt } == true
+    var checkSessions by remember { mutableStateOf<Map<SourceGroup, GroupCheckSession>>(emptyMap()) }
+    val currentSession = checkSessions[selectedGroup] ?: GroupCheckSession()
+    val checkRunning = currentSession.running
+    val checkTotal = currentSession.targets.size
+    val checkedCount = currentSession.targets.count { url ->
+        checkStates[url]?.let { !it.running && it.checkedAt >= currentSession.startedAt } == true
     }
-    val okCount = checkTargets.count { url ->
-        checkStates[url]?.let { it.ok == true && it.checkedAt >= checkStartedAt } == true
+    val okCount = currentSession.targets.count { url ->
+        checkStates[url]?.let { it.ok == true && it.checkedAt >= currentSession.startedAt } == true
     }
     val groupUrlSet = remember(groupSources) { groupSources.map { it.bookSourceUrl }.toSet() }
-    var resultDismissed by remember { mutableStateOf(false) }
-    val checkRelevantToGroup = checkRunning || checkTargets.any { it in groupUrlSet }
     val batchResult = "可用 ${numberFormat.format(okCount)} · 失效 ${numberFormat.format(checkedCount - okCount)}"
     val batchProgress = "${numberFormat.format(checkedCount)} / ${numberFormat.format(checkTotal)}"
     val checkStatusText = when {
-        checkTotal == 0 || !checkRelevantToGroup -> null
-        checkRunning -> "校验中 $batchProgress"
-        checkStopped -> "校验已停止 $batchProgress · $batchResult"
+        checkTotal == 0 -> null
+        currentSession.running -> "校验中 $batchProgress"
+        currentSession.stopped -> "校验已停止 $batchProgress · $batchResult"
         checkedCount < checkTotal -> "校验中断 $batchProgress · $batchResult"
         else -> "校验完成 · $batchResult"
     }
@@ -289,21 +294,21 @@ fun SourceScreen(
         }
     }
 
-    /** 校验指定书源列表（当前分栏的启用源或批量勾选源） */
-    fun startCheck(targets: List<String>, keyword: String, sourceType: Int?) {
-        if (checkRunning) return
+    /** 校验指定书源列表（当前分栏的启用源或批量勾选源，按分类独立运行） */
+    fun startCheck(group: SourceGroup, targets: List<String>, keyword: String, sourceType: Int?) {
+        if (checkSessions[group]?.running == true) {
+            Toast.makeText(context, "${group.title}正在校验中", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (targets.isEmpty()) {
             Toast.makeText(context, "当前分类没有可校验的已启用书源", Toast.LENGTH_SHORT).show()
             return
         }
         LegadoEngine.setSourceCheckKeywordFor(sourceType, keyword)
         showCheckDialog = false
-        checkTargets = targets.toSet()
-        checkStartedAt = System.currentTimeMillis()
-        resultDismissed = false
-        checkRunning = true
-        checkStopped = false
-        checkJob = scope.launch {
+        checkSessions[group]?.job?.cancel()
+        val startedAt = System.currentTimeMillis()
+        val job = scope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     LegadoEngine.checkSources(
@@ -317,15 +322,30 @@ fun SourceScreen(
             } catch (e: Throwable) {
                 Toast.makeText(context, "校验中断：${e.localizedMessage}", Toast.LENGTH_SHORT).show()
             } finally {
-                checkRunning = false
+                val cur = checkSessions[group]
+                if (cur != null && cur.startedAt == startedAt) {
+                    checkSessions = checkSessions + (group to cur.copy(running = false, job = null))
+                }
             }
         }
+        checkSessions = checkSessions + (
+            group to GroupCheckSession(
+                targets = targets.toSet(),
+                startedAt = startedAt,
+                running = true,
+                stopped = false,
+                resultDismissed = false,
+                job = job,
+            )
+        )
     }
 
-    /** 停止校验 */
-    fun stopCheck() {
-        if (checkRunning) checkStopped = true
-        checkJob?.cancel()
+    /** 停止指定分类的校验 */
+    fun stopCheck(group: SourceGroup) {
+        val cur = checkSessions[group] ?: return
+        val stopped = if (cur.running) true else cur.stopped
+        checkSessions = checkSessions + (group to cur.copy(running = false, stopped = stopped, job = null))
+        cur.job?.cancel()
     }
 
     /** 对话框路径的导入：失败留在弹窗内提示，成功关弹窗 + Toast + 刷新 */
@@ -439,15 +459,17 @@ fun SourceScreen(
                         onSort = { showSort = true },
                         onRemoveFilter = { applyFilters(it) },
                     )
-                    if (checkStatusText != null && !resultDismissed && !selecting) {
+                    if (checkStatusText != null && !currentSession.resultDismissed && !selecting) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(checkStatusText, style = AppType.caption, color = colors.secondaryText,
                                 modifier = Modifier.weight(1f))
                             if (checkRunning) {
-                                TextButton(onClick = ::stopCheck) { Text("停止", color = colors.statusError) }
+                                TextButton(onClick = { stopCheck(selectedGroup) }) { Text("停止", color = colors.statusError) }
                             } else {
                                 TextButton(onClick = { showFilters = true }) { Text("筛选", color = colors.accent) }
-                                IconButton(onClick = { resultDismissed = true }) {
+                                IconButton(onClick = {
+                                    checkSessions = checkSessions + (selectedGroup to currentSession.copy(resultDismissed = true))
+                                }) {
                                     Icon(Icons.Outlined.Close, "收起校验结果", Modifier.size(17.dp), tint = colors.secondaryText)
                                 }
                             }
@@ -581,13 +603,15 @@ fun SourceScreen(
                     }
                 },
                 onCheckSelected = {
+                    val group = selectedGroup
                     val targets = selectedUrls.toList()
                     exitSelection()
                     startCheck(
+                        group = group,
                         targets = targets,
-                        keyword = LegadoEngine.sourceCheckKeywordFor(selectedGroup.sourceType)
+                        keyword = LegadoEngine.sourceCheckKeywordFor(group.sourceType)
                             .ifBlank { SourceCheck.DEFAULT_KEYWORD },
-                        sourceType = selectedGroup.sourceType,
+                        sourceType = group.sourceType,
                     )
                 },
                 onEnable = { setEnabled(selectedUrls.toList(), true) },
@@ -666,23 +690,25 @@ fun SourceScreen(
     }
 
     if (showCheckDialog) {
+        val group = selectedGroup
         CheckSourceDialog(
-            title = "校验${selectedGroup.title}",
-            initialKeyword = LegadoEngine.sourceCheckKeywordFor(selectedGroup.sourceType),
+            title = "校验${group.title}",
+            initialKeyword = LegadoEngine.sourceCheckKeywordFor(group.sourceType),
             running = checkRunning,
             statusText = checkStatusText,
-            hasRecords = checkStates.any { it.value.ok != null },
+            hasRecords = groupUrlSet.any { checkStates[it]?.ok != null },
             onDismiss = { showCheckDialog = false },
             onStart = { keyword ->
                 val targets = groupSources.filter { it.enabled }.map { it.bookSourceUrl }
-                startCheck(targets, keyword, selectedGroup.sourceType)
+                startCheck(group, targets, keyword, group.sourceType)
             },
-            onStop = { stopCheck() },
+            onStop = { stopCheck(group) },
             onClear = {
-                LegadoEngine.clearSourceChecks()
-                checkTargets = emptySet()
-                checkStopped = false
+                LegadoEngine.clearSourceChecks(groupUrlSet)
+                checkSessions = checkSessions - group
                 if (filters.check != null) applyFilters(filters.copy(check = null))
+                showCheckDialog = false
+                Toast.makeText(context, "已清除${group.title}校验记录", Toast.LENGTH_SHORT).show()
             },
         )
     }

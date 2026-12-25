@@ -1,5 +1,8 @@
 package com.huqp.read.reader.ui
 
+import com.huqp.read.reader.pagination.PageLine
+import com.huqp.read.reader.pagination.ReaderPage
+import com.huqp.read.reader.prefs.ReaderSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -67,5 +70,49 @@ class ReaderPositionTest {
         assertNull(resolveGlobalBookPage(1, 13, 10, null, samples))
         assertNull(resolveGlobalBookPage(-1, 0, 10, null, samples))
         assertNull(resolveGlobalBookPage(0, 0, 0, null, samples))
+    }
+
+    @Test
+    fun charOffsetRemappingPreservesReadingPositionAcrossRelayout() {
+        fun pageOf(index: Int, text: String) = ReaderPage(
+            indexInChapter = index,
+            lines = listOf(
+                PageLine(
+                    text = text,
+                    indentPx = 0f,
+                    justifySpacing = 0f,
+                    spaceBeforePx = 0f,
+                    isParagraphFirst = true,
+                    isParagraphLast = true,
+                    glyphStarts = intArrayOf(0),
+                    glyphX = floatArrayOf(0f),
+                ),
+            ),
+        )
+        val oldPages = listOf(pageOf(0, "一二三四五六"), pageOf(1, "七八九十甲乙"))
+        val newPages = listOf(pageOf(0, "一二三"), pageOf(1, "四五六"), pageOf(2, "七八九"), pageOf(3, "十甲乙"))
+
+        val offset = chapterCharOffsetForPage(oldPages, 1)
+        assertEquals(6, offset)
+        assertEquals(2, resolvePageIndexForCharOffset(newPages, offset))
+    }
+
+    @Test
+    fun officeLineSpacingAndLetterSpacingCalibrationAndFormatting() {
+        val defaults = ReaderSettings()
+        assertEquals(1.0f, defaults.officeLineSpacing, 0.001f)
+        assertEquals(1.5f, defaults.lineSpacing, 0.001f)
+        assertEquals("1.0x", ReaderSettings.formatOfficeLineSpacing(defaults.officeLineSpacing))
+        assertEquals("标准", ReaderSettings.formatLetterSpacing(defaults.letterSpacing))
+
+        assertEquals(1.2f, ReaderSettings.lineSpacingFromOffice(0.8f), 0.001f)
+        assertEquals(2.25f, ReaderSettings.lineSpacingFromOffice(1.5f), 0.001f)
+        assertEquals(3.0f, ReaderSettings.lineSpacingFromOffice(2.0f), 0.001f)
+        assertEquals(3.0f, ReaderSettings.lineSpacingFromOffice(9.0f), 0.001f)
+
+        assertEquals(-0.10f, ReaderSettings.snapLetterSpacing(-0.50f), 0.001f)
+        assertEquals(0.50f, ReaderSettings.snapLetterSpacing(0.99f), 0.001f)
+        assertEquals("+15%", ReaderSettings.formatLetterSpacing(0.15f))
+        assertEquals("-10%", ReaderSettings.formatLetterSpacing(-0.10f))
     }
 }

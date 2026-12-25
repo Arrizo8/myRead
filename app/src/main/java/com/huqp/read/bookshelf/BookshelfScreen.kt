@@ -36,12 +36,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
+import com.huqp.read.offline.BookDownloadTask
+import com.huqp.read.offline.DownloadTaskStatus
+import com.huqp.read.offline.OfflineDownloadManager
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -123,6 +129,8 @@ fun BookshelfScreen(
     searchState: BookSearchState = remember { BookSearchState() },
     onOpenSearchBook: (SearchBook) -> Unit = {},
     onOpenMarket: (ContentChannel) -> Unit = {},
+    onOpenHistory: () -> Unit = {},
+    onOpenOfflineManager: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -131,6 +139,12 @@ fun BookshelfScreen(
     val scope = rememberCoroutineScope()
 
     val progressMap by prefs.allProgress.collectAsState(initial = emptyMap())
+    val downloadTasksMap by OfflineDownloadManager.tasks.collectAsState()
+    val activeDownloadTasks = remember(downloadTasksMap) {
+        downloadTasksMap.values
+            .filter { it.isActiveOrPaused }
+            .sortedByDescending { it.createdAt }
+    }
     var imported by remember { mutableStateOf<List<ReaderBook>>(emptyList()) }
     var onlineBooks by remember { mutableStateOf<List<ReaderBook>>(emptyList()) }
     var pendingDelete by remember { mutableStateOf<ReaderBook?>(null) }
@@ -307,6 +321,9 @@ fun BookshelfScreen(
                 searchState.open(targetChannel)
             },
             onOpenMarket = onOpenMarket,
+            onOpenHistory = onOpenHistory,
+            activeDownloadTasks = activeDownloadTasks,
+            onOpenOfflineManager = onOpenOfflineManager,
         )
     }
 
@@ -330,8 +347,13 @@ fun BookshelfScreen(
                 TextButton(onClick = {
                     scope.launch {
                         if (OnlineLibrary.isOnlineId(book.id)) {
-                            // 同形态同书多源的历史残留一起删，逐个清掉各自的阅读进度
-                            OnlineLibrary.remove(book.id).forEach { prefs.clearProgress(it) }
+                            // 同形态同书多源的历史残留一起删，逐个清掉各自的阅读进度与活跃下载
+                            OfflineDownloadManager.cancel(book.id)
+                            OnlineLibrary.remove(book.id).forEach {
+                                OfflineDownloadManager.cancel(it)
+                                prefs.clearProgress(it)
+                            }
+                            OfflineDownloadManager.notifyCacheMutated()
                         } else {
                             library.remove(book.id)
                         }
@@ -377,6 +399,9 @@ private fun BookshelfDualContent(
     onBookLongClick: (ReaderBook) -> Unit,
     onSearchClick: (ContentChannel) -> Unit,
     onOpenMarket: (ContentChannel) -> Unit,
+    onOpenHistory: () -> Unit = {},
+    activeDownloadTasks: List<BookDownloadTask> = emptyList(),
+    onOpenOfflineManager: () -> Unit = {},
 ) {
     val colors = AppTheme.colors
     val scope = rememberCoroutineScope()
@@ -417,9 +442,17 @@ private fun BookshelfDualContent(
                 }
             },
             onSearchClick = { onSearchClick(activeChannel) },
+            onHistoryClick = onOpenHistory,
             onImportClick = onImportClick,
             onOpenMarket = { onOpenMarket(activeChannel) },
         )
+
+        if (activeDownloadTasks.isNotEmpty()) {
+            ActiveDownloadBanner(
+                tasks = activeDownloadTasks,
+                onClick = onOpenOfflineManager,
+            )
+        }
 
         if (checkMessage != null) {
             Text(
@@ -461,6 +494,7 @@ private fun BookshelfTopBar(
     activeChannel: ContentChannel,
     onSelectChannel: (ContentChannel) -> Unit,
     onSearchClick: () -> Unit,
+    onHistoryClick: () -> Unit,
     onImportClick: () -> Unit,
     onOpenMarket: () -> Unit,
 ) {
@@ -558,6 +592,26 @@ private fun BookshelfTopBar(
 
             Spacer(Modifier.width(8.dp))
 
+            // 阅读历史圆钮（40dp 标准触控热区）
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(colors.cardBackground)
+                    .border(0.5.dp, colors.cardBorder, CircleShape)
+                    .clickable(onClick = onHistoryClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.History,
+                    contentDescription = "阅读历史",
+                    tint = colors.primaryText,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Spacer(Modifier.width(8.dp))
+
             // 添加菜单圆钮
             Box(
                 modifier = Modifier
@@ -642,6 +696,71 @@ private fun BookshelfTopBar(
                 )
             }
         }
+    }
+}
+
+/** 方案 B 书架轻进度条：仅在有下载任务进行中/暂停时出现，无任务时完全隐身零占位 */
+@Composable
+private fun ActiveDownloadBanner(
+    tasks: List<BookDownloadTask>,
+    onClick: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    val first = tasks.first()
+    val unit = if (first.isComic) "话" else "章"
+    val running = tasks.any { it.status == DownloadTaskStatus.Downloading }
+    val title = buildString {
+        append(if (running) "正在缓存《${first.title}》" else "缓存已暂停《${first.title}》")
+        if (tasks.size > 1) append(" 等 ${tasks.size} 本")
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = PagePadding, vertical = 4.dp)
+            .clip(AppShapes.Medium)
+            .background(colors.cardBackground)
+            .border(0.8.dp, colors.accent.copy(alpha = 0.45f), AppShapes.Medium)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(colors.accentSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.CloudDownload,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = AppType.caption.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.primaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${first.completedCount}/${first.totalCount} $unit · 点击管理下载队列",
+                style = AppType.badge,
+                color = colors.secondaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = null,
+            tint = colors.accent,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

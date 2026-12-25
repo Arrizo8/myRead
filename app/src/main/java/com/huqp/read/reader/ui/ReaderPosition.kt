@@ -1,10 +1,41 @@
 package com.huqp.read.reader.ui
 
+import com.huqp.read.reader.pagination.ReaderPage
 import kotlin.math.roundToInt
 
 internal fun resolveReaderPageIndex(pageIndex: Int, pageCount: Int, jumpToEnd: Boolean): Int? {
     if (pageCount <= 0) return null
     return if (jumpToEnd) pageCount - 1 else pageIndex.coerceIn(0, pageCount - 1)
+}
+
+/** 计算章节内第 [pageIndex] 页起始字符的章内字符偏移量（用于字号/行距/字距重排后定位同一段落）。 */
+internal fun chapterCharOffsetForPage(pages: List<ReaderPage>, pageIndex: Int): Int {
+    if (pages.isEmpty() || pageIndex <= 0) return 0
+    val clamped = pageIndex.coerceAtMost(pages.lastIndex)
+    var offset = 0
+    for (i in 0 until clamped) {
+        for (line in pages[i].lines) {
+            offset += line.text.length
+        }
+    }
+    return offset
+}
+
+/** 根据重排前的章内字符偏移量 [charOffset]，在新分页结果 [pages] 中找到对应页码。 */
+internal fun resolvePageIndexForCharOffset(pages: List<ReaderPage>, charOffset: Int): Int {
+    if (pages.isEmpty() || charOffset <= 0) return 0
+    var cursor = 0
+    for (i in pages.indices) {
+        var pageChars = 0
+        for (line in pages[i].lines) {
+            pageChars += line.text.length
+        }
+        if (charOffset < cursor + pageChars || i == pages.lastIndex) {
+            return i
+        }
+        cursor += pageChars
+    }
+    return pages.lastIndex
 }
 
 internal fun readerProgressFraction(

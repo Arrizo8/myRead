@@ -43,6 +43,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,7 +69,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.huqp.read.offline.OfflineCacheSheet
+import com.huqp.read.offline.OfflineDownloadManager
+import com.huqp.read.reader.history.ReadingHistoryStore
 import com.huqp.read.reader.model.ReaderBook
+import io.legado.app.LegadoEngine
 import com.huqp.read.reader.library.OnlineLibrary
 import com.huqp.read.reader.pagination.ReaderPage
 import com.huqp.read.reader.pagination.TextPaginator
@@ -153,6 +158,7 @@ fun ReaderScreen(
     // 初值 null：等 DataStore 首次发射后再渲染正文，避免默认值 → 真实值两次发射
     // 把刚恢复的阅读位置冲掉（R6 进度记忆的前提）。
     val prefs = remember { ReaderPreferences(context.applicationContext) }
+    val historyStore = remember { ReadingHistoryStore.get(context.applicationContext) }
     val settingsOrNull by prefs.settings.collectAsState(initial = null)
     val loadedSettings = settingsOrNull
     if (loadedSettings == null) {
@@ -180,8 +186,28 @@ fun ReaderScreen(
     var toolbarVisible by remember { mutableStateOf(false) }
     var settingsPanelVisible by remember { mutableStateOf(false) }
     var catalogVisible by remember { mutableStateOf(false) }
+    var cacheSheetVisible by remember { mutableStateOf(false) }
+    val cacheVersion by OfflineDownloadManager.cacheVersion.collectAsState()
+    var cachedChapters by remember(book.id) { mutableStateOf<Set<Int>>(emptySet()) }
+    LaunchedEffect(book.id, book.isOnline, cacheVersion, catalogVisible) {
+        if (book.isOnline && OnlineLibrary.isOnlineId(book.id)) {
+            cachedChapters = runCatching {
+                LegadoEngine.getCachedChapterIndices(OnlineLibrary.bookUrlOf(book.id))
+            }.getOrDefault(emptySet())
+        }
+    }
     /** 跨章回翻时，等上一章分页完成后跳到其末页 */
     var pendingJumpToLastPage by remember { mutableStateOf(false) }
+    /** 滚动模式显式跳转版本号（初始恢复 / 目录跳章 / 切入滚动 / 排版重排） */
+    var scrollJumpToken by remember(book.id) { mutableIntStateOf(0) }
+    /** 排版参数变化前的阅读锚点，重排完成后定位到同一段 */
+    var pendingAnchorChapter by remember(book.id) { mutableIntStateOf(-1) }
+    var pendingAnchorCharOffset by remember(book.id) { mutableIntStateOf(-1) }
+    var lastCurrentPages by remember(book.id) { mutableStateOf<Pair<Int, List<ReaderPage>>?>(null) }
+
+    // 滑杆拖动中的临时预览态（拖动实时重排当前章，松手写回 DataStore）
+    var liveLineSpacing by remember(settings.lineSpacing) { mutableFloatStateOf(settings.lineSpacing) }
+    var liveLetterSpacing by remember(settings.letterSpacing) { mutableFloatStateOf(settings.letterSpacing) }
 
     /** 顶部「书架」状态：null = 还没查完；true 已在书架；false 未加入（可一键加入） */
     var onShelf by remember(book.id) { mutableStateOf<Boolean?>(null) }
@@ -191,7 +217,6 @@ fun ReaderScreen(
 
     val curlState = remember { CurlPageState(scope) }
     val slideState = remember { SlidePageState(scope) }
-    // U9 · 翻页方式：curl = 仿真卷页（默认），slide = 平移（无动画快速切页也在此档位内生效）
 
     val paint = remember(settings.fontSize, palette.text) {
         TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -202,7 +227,7 @@ fun ReaderScreen(
             color = palette.text.toArgb()
         }
     }
-    val lineHeightPx = paint.textSize * settings.lineSpacing
+    val lineHeightPx = paint.textSize * liveLineSpacing
 
     // 章节首页的大号加粗章标题（番茄同款）：正文 1.3 倍字号
     val titlePaint = remember(settings.fontSize, palette.text) {
@@ -220,6 +245,28 @@ fun ReaderScreen(
     /** 标题与正文之间空一行 */
     val titleGapPx = lineHeightPx
 
+    // 字号/行距/字距变化时记录当前页起始字符偏移，避免重排跳行
+    val typographySignature = Triple(settings.fontSize, liveLineSpacing, liveLetterSpacing)
+    var lastTypographySignature by remember(book.id) { mutableStateOf(typographySignature) }
+    if (typographySignature != lastTypographySignature) {
+        lastTypographySignature = typographySignature
+        val prev = lastCurrentPages
+        if (prev != null && prev.first == chapterIndex && prev.second.isNotEmpty()) {
+            pendingAnchorChapter = chapterIndex
+            pendingAnchorCharOffset = chapterCharOffsetForPage(prev.second, pageIndex)
+            scrollJumpToken++
+        }
+    }
+
+    val isScrollMode = settings.pageTurnMode == PageTurnMode.Scroll
+    var lastPageTurnMode by remember(book.id) { mutableStateOf(settings.pageTurnMode) }
+    if (settings.pageTurnMode != lastPageTurnMode) {
+        lastPageTurnMode = settings.pageTurnMode
+        if (settings.pageTurnMode == PageTurnMode.Scroll) {
+            scrollJumpToken++
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -236,6 +283,7 @@ fun ReaderScreen(
         val pageCache = remember(
             book,
             lineHeightPx,
+            liveLetterSpacing,
             paint.textSize,
             contentWidthPx,
             contentHeightPx,
@@ -267,17 +315,23 @@ fun ReaderScreen(
                     contentWidthPx = contentWidthPx,
                     contentHeightPx = contentHeightPx,
                     lineHeightPx = lineHeightPx,
+                    letterSpacingEm = liveLetterSpacing,
                     titlePaint = TextPaint(titlePaint),
                     titleLineHeightPx = titleLineHeightPx,
                     titleGapPx = titleGapPx,
                 ).paginate(paragraphs, chapterTitle = chapter.title).takeIf { it.isNotEmpty() }
             }
 
-        // 只保留当前章和相邻两章的排版结果，供跨章翻页动画使用。
-        LaunchedEffect(pageCache, progressRestored, chapterIndex, retryTick) {
+        // 只保留当前章与相邻章的排版结果；滚动模式下多预载 1 章保证快速滑动不断流。
+        LaunchedEffect(pageCache, progressRestored, chapterIndex, isScrollMode, retryTick) {
             if (!progressRestored) return@LaunchedEffect
             val current = chapterIndex
-            val wanted = listOf(current, current + 1, current - 1).filter { it in book.chapters.indices }
+            val wanted = if (isScrollMode) {
+                listOf(current, current + 1, current - 1, current + 2, current - 2)
+                    .filter { it in book.chapters.indices }
+            } else {
+                listOf(current, current + 1, current - 1).filter { it in book.chapters.indices }
+            }
             pageCache.keys.filterNot { it in wanted }.forEach { pageCache.remove(it) }
             failedChapters.keys.filterNot { it in wanted }.forEach { failedChapters.remove(it) }
             for (index in wanted) {
@@ -295,7 +349,7 @@ fun ReaderScreen(
         }
 
         val currentPages = pageCache[chapterIndex]
-        // 本地书首屏完成后逐章计算全书页码，只保留累计页数。
+        // 本地书首屏完成后防抖 300ms 逐章计算全书页码，避免拖动滑杆时反复全本重排。
         var canCountPages by remember(pageCache) { mutableStateOf(false) }
         LaunchedEffect(currentPages) {
             if (currentPages != null) canCountPages = true
@@ -303,6 +357,7 @@ fun ReaderScreen(
         var pageOffsets by remember(pageCache) { mutableStateOf<IntArray?>(null) }
         LaunchedEffect(pageCache, canCountPages) {
             if (book.isOnline || !canCountPages) return@LaunchedEffect
+            delay(300L)
             val offsets = IntArray(book.chapterCount + 1)
             for (index in book.chapters.indices) {
                 yield()
@@ -312,11 +367,19 @@ fun ReaderScreen(
             pageOffsets = offsets
         }
 
-        // 跨章回翻落点：上一章末页
+        // 跨章回翻落点 / 排版参数变化后的字符偏移原位恢复
         LaunchedEffect(chapterIndex, currentPages, pendingJumpToLastPage) {
             if (currentPages != null) {
-                pageIndex = resolveReaderPageIndex(pageIndex, currentPages.size, pendingJumpToLastPage) ?: pageIndex
+                if (pendingAnchorChapter == chapterIndex && pendingAnchorCharOffset >= 0) {
+                    pageIndex = resolvePageIndexForCharOffset(currentPages, pendingAnchorCharOffset)
+                    pendingAnchorChapter = -1
+                    pendingAnchorCharOffset = -1
+                    if (isScrollMode) scrollJumpToken++
+                } else {
+                    pageIndex = resolveReaderPageIndex(pageIndex, currentPages.size, pendingJumpToLastPage) ?: pageIndex
+                }
                 pendingJumpToLastPage = false
+                lastCurrentPages = chapterIndex to currentPages
             }
         }
 
@@ -324,15 +387,41 @@ fun ReaderScreen(
             if (!progressRestored || pendingJumpToLastPage) return@LaunchedEffect
             val fraction = readerProgressFraction(chapterIndex, pageIndex, currentPages?.size, book.chapterCount)
                 ?: return@LaunchedEffect
+            val now = System.currentTimeMillis()
             prefs.saveProgress(
                 book.id,
                 ReadingProgress(
                     chapterIndex = chapterIndex,
                     pageIndex = pageIndex,
                     fraction = fraction,
-                    updatedAt = System.currentTimeMillis(),
+                    updatedAt = now,
                     chapterCount = book.chapterCount,
                 ),
+            )
+            historyStore.record(
+                book = book,
+                chapterIndex = chapterIndex,
+                chapterTitle = book.chapters.getOrNull(chapterIndex)?.title.orEmpty(),
+                pageIndex = pageIndex,
+                fraction = fraction,
+                chapterCount = book.chapterCount,
+                nowMs = now,
+            )
+        }
+
+        // 进入阅读器立即写一条历史（即使在线章正文尚未加载完也能记住本次阅读入口）
+        LaunchedEffect(progressRestored, book.id) {
+            if (!progressRestored) return@LaunchedEffect
+            val saved = runCatching { prefs.progress(book.id).first() }.getOrNull()
+            val fallbackFraction = saved?.resolveFraction(book.chapterCount)
+                ?: if (book.chapterCount > 0) chapterIndex.toFloat() / book.chapterCount else 0f
+            historyStore.record(
+                book = book,
+                chapterIndex = chapterIndex,
+                chapterTitle = book.chapters.getOrNull(chapterIndex)?.title.orEmpty(),
+                pageIndex = pageIndex,
+                fraction = fallbackFraction,
+                chapterCount = book.chapterCount,
             )
         }
 
@@ -430,84 +519,135 @@ fun ReaderScreen(
         val clockTime = rememberClock()
         val batteryLevel = rememberBatteryLevel()
 
-        // 全屏翻页曲面 + 手势（拖动跟手翻页 / 点击三分区），按 PageTurnMode 选卷页或平移
-        val useCurl = settings.pageTurnMode == PageTurnMode.Curl
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onSizeChanged {
-                    curlState.setViewSize(it.width, it.height)
-                    slideState.setViewSize(it.width)
-                }
-                .pointerInput(useCurl) {
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            // 开始拖页翻页：先把工具栏收掉，避免盖在翻页动画上
-                            toolbarVisible = false
-                            if (useCurl) {
-                                curlState.onPress(offset.x, offset.y)
-                            } else {
-                                slideState.onPress(offset.x)
-                            }
-                        },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            if (useCurl) {
-                                curlState.onDrag(change.position.x, change.position.y)
-                            } else {
-                                slideState.onDrag(change.position.x)
-                            }
-                        },
-                        onDragEnd = {
-                            if (useCurl) curlState.onRelease() else slideState.onRelease()
-                        },
-                        onDragCancel = {
-                            if (useCurl) curlState.cancelImmediately() else slideState.cancelImmediately()
-                        },
-                    )
-                }
-                .pointerInput(useCurl) {
-                    detectTapGestures { offset ->
-                        val third = size.width / 3f
-                        when {
-                            // 左右点击翻页：工具栏开着时先收起，再执行翻页
-                            offset.x < third -> {
-                                toolbarVisible = false
-                                if (useCurl) curlState.tapPrev() else slideState.tapPrev()
-                            }
-                            offset.x > third * 2 -> {
-                                toolbarVisible = false
-                                if (useCurl) curlState.tapNext(offset.y) else slideState.tapNext()
-                            }
-                            else -> toolbarVisible = !toolbarVisible
+        // 全屏正文容器：按 PageTurnMode 三选一装配 仿真卷页 / 水平平移 / 上下连续滚动
+        if (isScrollMode) {
+            ScrollReaderViewport(
+                chapterCount = book.chapterCount,
+                pageCache = pageCache,
+                failedChapters = failedChapters,
+                activeChapterIndex = chapterIndex,
+                activePageIndex = pageIndex,
+                scrollJumpToken = scrollJumpToken,
+                headerTitle = headerTitle(chapterIndex, pageIndex),
+                progressLabel = progressLabel(chapterIndex, pageIndex),
+                clockTime = clockTime,
+                batteryLevel = batteryLevel,
+                palette = palette,
+                paint = paint,
+                lineHeightPx = lineHeightPx,
+                titlePaint = titlePaint,
+                titleLineHeightPx = titleLineHeightPx,
+                titleGapPx = titleGapPx,
+                contentHeightPx = contentHeightPx,
+                onVisiblePositionChanged = { visibleChapter, visiblePage ->
+                    if (visibleChapter in book.chapters.indices) {
+                        if (chapterIndex != visibleChapter) {
+                            chapterIndex = visibleChapter
+                        }
+                        if (pageIndex != visiblePage) {
+                            pageIndex = visiblePage
                         }
                     }
                 },
-        ) {
-            val pageContent: @Composable (PageView) -> Unit = { v ->
-                FullPage(
-                    view = v, paint = paint, lineHeightPx = lineHeightPx,
-                    palette = palette, time = clockTime, batteryLevel = batteryLevel,
-                    titlePaint = titlePaint, titleLineHeightPx = titleLineHeightPx,
-                    titleGapPx = titleGapPx,
-                )
-            }
-            if (useCurl) {
-                CurlPageStack(
-                    state = curlState,
-                    backgroundColor = palette.background,
-                    prevContent = { pageContent(prevView) },
-                    curContent = { pageContent(curView) },
-                    nextContent = { pageContent(nextView) },
-                )
-            } else {
-                SlidePageStack(
-                    state = slideState,
-                    backgroundColor = palette.background,
-                    prevContent = { pageContent(prevView) },
-                    curContent = { pageContent(curView) },
-                    nextContent = { pageContent(nextView) },
-                )
+                onScrollStarted = {
+                    if (toolbarVisible) toolbarVisible = false
+                    if (settingsPanelVisible) settingsPanelVisible = false
+                },
+                onToggleToolbar = {
+                    if (settingsPanelVisible) {
+                        settingsPanelVisible = false
+                    } else {
+                        toolbarVisible = !toolbarVisible
+                    }
+                },
+                onRetryChapter = { idx ->
+                    failedChapters.remove(idx)
+                    pageCache.remove(idx)
+                    retryTick++
+                },
+                onSwitchSource = onSwitchSource?.let { open ->
+                    { idx -> open(idx, book.chapter(idx).title) }
+                },
+            )
+        } else {
+            val useCurl = settings.pageTurnMode == PageTurnMode.Curl
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged {
+                        curlState.setViewSize(it.width, it.height)
+                        slideState.setViewSize(it.width)
+                    }
+                    .pointerInput(useCurl) {
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                // 开始拖页翻页：先把工具栏收掉，避免盖在翻页动画上
+                                toolbarVisible = false
+                                if (useCurl) {
+                                    curlState.onPress(offset.x, offset.y)
+                                } else {
+                                    slideState.onPress(offset.x)
+                                }
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                if (useCurl) {
+                                    curlState.onDrag(change.position.x, change.position.y)
+                                } else {
+                                    slideState.onDrag(change.position.x)
+                                }
+                            },
+                            onDragEnd = {
+                                if (useCurl) curlState.onRelease() else slideState.onRelease()
+                            },
+                            onDragCancel = {
+                                if (useCurl) curlState.cancelImmediately() else slideState.cancelImmediately()
+                            },
+                        )
+                    }
+                    .pointerInput(useCurl) {
+                        detectTapGestures { offset ->
+                            val third = size.width / 3f
+                            when {
+                                // 左右点击翻页：工具栏开着时先收起，再执行翻页
+                                offset.x < third -> {
+                                    toolbarVisible = false
+                                    if (useCurl) curlState.tapPrev() else slideState.tapPrev()
+                                }
+                                offset.x > third * 2 -> {
+                                    toolbarVisible = false
+                                    if (useCurl) curlState.tapNext(offset.y) else slideState.tapNext()
+                                }
+                                else -> toolbarVisible = !toolbarVisible
+                            }
+                        }
+                    },
+            ) {
+                val pageContent: @Composable (PageView) -> Unit = { v ->
+                    FullPage(
+                        view = v, paint = paint, lineHeightPx = lineHeightPx,
+                        palette = palette, time = clockTime, batteryLevel = batteryLevel,
+                        titlePaint = titlePaint, titleLineHeightPx = titleLineHeightPx,
+                        titleGapPx = titleGapPx,
+                    )
+                }
+                if (useCurl) {
+                    CurlPageStack(
+                        state = curlState,
+                        backgroundColor = palette.background,
+                        prevContent = { pageContent(prevView) },
+                        curContent = { pageContent(curView) },
+                        nextContent = { pageContent(nextView) },
+                    )
+                } else {
+                    SlidePageStack(
+                        state = slideState,
+                        backgroundColor = palette.background,
+                        prevContent = { pageContent(prevView) },
+                        curContent = { pageContent(curView) },
+                        nextContent = { pageContent(nextView) },
+                    )
+                }
             }
         }
 
@@ -563,7 +703,7 @@ fun ReaderScreen(
             )
         }
 
-        if (chapterIndex in failedChapters) {
+        if (!isScrollMode && chapterIndex in failedChapters) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -597,23 +737,44 @@ fun ReaderScreen(
             settings = settings,
             palette = palette,
             prefs = prefs,
+            onPreviewLineSpacing = { liveLineSpacing = it },
+            onPreviewLetterSpacing = { liveLetterSpacing = it },
             onDismiss = { settingsPanelVisible = false },
         )
 
-        // 目录抽屉（R5）：左侧滑出，当前章高亮、点击跳章
+        // 目录抽屉（R5）：左侧滑出，当前章高亮、点击跳章，在线书支持缓存态标识与快捷缓存
         ReaderCatalogDrawer(
             visible = catalogVisible,
             chapters = book.chapters,
             currentIndex = chapterIndex,
             palette = palette,
+            cachedChapters = if (book.isOnline) cachedChapters else null,
+            onOpenCacheSheet = if (book.isOnline) {
+                {
+                    catalogVisible = false
+                    toolbarVisible = false
+                    cacheSheetVisible = true
+                }
+            } else null,
             onJump = { index ->
                 chapterIndex = index
                 pageIndex = 0
                 pendingJumpToLastPage = false
+                if (isScrollMode) scrollJumpToken++
                 catalogVisible = false
             },
             onDismiss = { catalogVisible = false },
         )
+
+        if (cacheSheetVisible && book.isOnline) {
+            OfflineCacheSheet(
+                book = book,
+                currentChapterIndex = chapterIndex,
+                cachedCount = cachedChapters.size,
+                onDismiss = { cacheSheetVisible = false },
+                onAutoAddedToShelf = { onShelf = true },
+            )
+        }
     }
 }
 
@@ -643,16 +804,7 @@ private fun FullPage(
             .fillMaxSize()
             .readerPaperBackground(palette),
     ) {
-        // 页眉：左侧小字（章节名 / 书名）
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .padding(horizontal = 20.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Text(view.headerTitle, style = AppType.readerChrome, color = palette.secondary)
-        }
+        ReaderPageHeader(title = view.headerTitle, palette = palette)
 
         if (view.page != null) {
             ReaderPageContent(
@@ -671,20 +823,49 @@ private fun FullPage(
             Box(Modifier.weight(1f))
         }
 
-        // 页脚：左 = 全书页码进度，右 = 时间 + 电量
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(view.progressLabel, style = AppType.readerMeta, color = palette.secondary)
-            Spacer(Modifier.weight(1f))
-            Text(time, style = AppType.readerMeta, color = palette.secondary)
-            Spacer(Modifier.width(6.dp))
-            BatteryIcon(level = batteryLevel, tint = palette.secondary)
-        }
+        ReaderPageFooter(
+            progressLabel = view.progressLabel,
+            time = time,
+            batteryLevel = batteryLevel,
+            palette = palette,
+        )
+    }
+}
+
+/** 共享页眉：左侧小字（章节首页显示书名，其余页显示章节名）。 */
+@Composable
+internal fun ReaderPageHeader(title: String, palette: ReaderPalette) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(title, style = AppType.readerChrome, color = palette.secondary, maxLines = 1)
+    }
+}
+
+/** 共享页脚：左 = 全书页码进度，右 = 当前时间 + 电量图标。 */
+@Composable
+internal fun ReaderPageFooter(
+    progressLabel: String,
+    time: String,
+    batteryLevel: Int,
+    palette: ReaderPalette,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(progressLabel, style = AppType.readerMeta, color = palette.secondary)
+        Spacer(Modifier.weight(1f))
+        Text(time, style = AppType.readerMeta, color = palette.secondary)
+        Spacer(Modifier.width(6.dp))
+        BatteryIcon(level = batteryLevel, tint = palette.secondary)
     }
 }
 

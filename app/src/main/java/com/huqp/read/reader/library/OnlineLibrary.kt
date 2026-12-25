@@ -173,6 +173,15 @@ object OnlineLibrary {
         if (isOnlineId(bookId)) LegadoEngine.isOnShelf(bookUrlOf(bookId)) else true
     }
 
+    /** 确保阅读历史中的在线书在库里有记录（若曾移出书架但搜索缓存仍在，按 onShelf=false 恢复） */
+    suspend fun ensureAvailable(bookId: String): Boolean = withContext(Dispatchers.IO) {
+        if (!isOnlineId(bookId)) return@withContext true
+        val bookUrl = bookUrlOf(bookId)
+        if (LegadoEngine.getBook(bookUrl) != null) return@withContext true
+        val cached = LegadoEngine.getCachedSearchBook(bookUrl) ?: return@withContext false
+        LegadoEngine.addSearchBookToShelf(cached, onShelf = false).bookUrl == bookUrl
+    }
+
     /**
      * 阅读器里「加入书架」：把当前正在读的书补回书架。
      *
@@ -246,6 +255,7 @@ object OnlineLibrary {
                 null
             },
             canSwitchSource = LegadoEngine.canSwitchSource(bookUrl),
+            originName = theBook.originName.takeIf { it.isNotBlank() },
         )
     }
 
@@ -327,5 +337,6 @@ object OnlineLibrary {
         totalChapterCount = totalChapterNum,
         newChapterCount = lastCheckCount,
         format = if (isComic) BookFormat.Comic else BookFormat.Text,
+        originName = originName.takeIf { it.isNotBlank() },
     )
 }

@@ -70,43 +70,29 @@ fun paletteFor(
         BackgroundTone.Deep -> makePalette(0xF4F3EF, 0xEAE8E2, 0x232325, 0x8A8985, false, ReaderPaperStyle.Clean, paperTexture, pageVignette)
     }
 
-    // 2. 纸质书（蒙肯/轻型胶版书纸）
-    BackgroundTheme.PaperBook -> when (tone) {
-        BackgroundTone.Light -> makePalette(0xF4F1EA, 0xEBE7DD, 0x252320, 0x888278, false, ReaderPaperStyle.Book, paperTexture, pageVignette)
-        BackgroundTone.Standard -> makePalette(0xEFEBE2, 0xE5E0D4, 0x262420, 0x847D72, false, ReaderPaperStyle.Book, paperTexture, pageVignette)
-        BackgroundTone.Deep -> makePalette(0xEAE5DA, 0xE0DACC, 0x282520, 0x7E776B, false, ReaderPaperStyle.Book, paperTexture, pageVignette)
-    }
-
-    // 3. 舒缓古纸（iOS 图书舒缓黄 + 古籍纸结合）
+    // 2. 番茄柔黄（实测番茄小说经典柔米黄，清爽奶油暖底 + 高清晰暖墨黑，使用 Clean 轻盈纸感不发灰发脏）
     BackgroundTheme.WarmCream -> when (tone) {
-        BackgroundTone.Light -> makePalette(0xEFE1C4, 0xE6D6B4, 0x362C1F, 0x8C7B62, false, ReaderPaperStyle.Antique, paperTexture, pageVignette)
-        BackgroundTone.Standard -> makePalette(0xECDCBC, 0xE2D0AC, 0x342A1E, 0x86755D, false, ReaderPaperStyle.Antique, paperTexture, pageVignette)
-        BackgroundTone.Deep -> makePalette(0xE6D4B2, 0xDCC7A0, 0x31271B, 0x7E6D55, false, ReaderPaperStyle.Antique, paperTexture, pageVignette)
+        BackgroundTone.Light -> makePalette(0xF2ECD8, 0xEAE3CC, 0x241F12, 0x8F8873, false, ReaderPaperStyle.Clean, paperTexture, pageVignette)
+        BackgroundTone.Standard -> makePalette(0xEBE5CE, 0xE3DCC2, 0x231E10, 0x8A836E, false, ReaderPaperStyle.Clean, paperTexture, pageVignette)
+        BackgroundTone.Deep -> makePalette(0xE4DDBF, 0xDBD3B3, 0x262012, 0x837C67, false, ReaderPaperStyle.Clean, paperTexture, pageVignette)
     }
 
-    // 4. 茶青护眼（低蓝光低饱和护眼纸）
+    // 3. 茶青护眼（低蓝光低饱和护眼纸）
     BackgroundTheme.EyeGreen -> when (tone) {
         BackgroundTone.Light -> makePalette(0xDDE3D6, 0xD2DAC9, 0x273126, 0x727E70, false, ReaderPaperStyle.EyeCare, paperTexture, pageVignette)
         BackgroundTone.Standard -> makePalette(0xD5E0D1, 0xC9D6C4, 0x243126, 0x6C7D6F, false, ReaderPaperStyle.EyeCare, paperTexture, pageVignette)
         BackgroundTone.Deep -> makePalette(0xCAD8C7, 0xBDCEB9, 0x212F24, 0x627466, false, ReaderPaperStyle.EyeCare, paperTexture, pageVignette)
     }
 
-    // 5. 暖炭深色（温和无冷蓝感夜间纸）
-    BackgroundTheme.SoftDark -> when (tone) {
-        BackgroundTone.Light -> makePalette(0x29241E, 0x332D26, 0xCBC2B4, 0x80776A, true, ReaderPaperStyle.None, PaperTexture.None, false)
-        BackgroundTone.Standard -> makePalette(0x23201D, 0x2D2925, 0xC2BBB0, 0x787269, true, ReaderPaperStyle.None, PaperTexture.None, false)
-        BackgroundTone.Deep -> makePalette(0x1A1816, 0x24211E, 0xB6B0A6, 0x6F6A62, true, ReaderPaperStyle.None, PaperTexture.None, false)
-    }
-
-    // 6. 纯黑夜间（OLED 暗房低眩光）
+    // 4. 深色夜间（三档色调完整涵盖：暖炭 / 深炭 / OLED 纯黑）
     BackgroundTheme.PureBlack -> when (tone) {
-        BackgroundTone.Light -> makePalette(0x000000, 0x121213, 0xBAB6AE, 0x6C6963, true, ReaderPaperStyle.None, PaperTexture.None, false)
-        BackgroundTone.Standard -> makePalette(0x000000, 0x121213, 0xACA8A0, 0x63605B, true, ReaderPaperStyle.None, PaperTexture.None, false)
-        BackgroundTone.Deep -> makePalette(0x000000, 0x121213, 0x9B978F, 0x5B5853, true, ReaderPaperStyle.None, PaperTexture.None, false)
+        BackgroundTone.Light -> makePalette(0x23201D, 0x2D2925, 0xC2BBB0, 0x787269, true, ReaderPaperStyle.None, PaperTexture.None, false)
+        BackgroundTone.Standard -> makePalette(0x141414, 0x1E1E1E, 0xB6B2AA, 0x6B6862, true, ReaderPaperStyle.None, PaperTexture.None, false)
+        BackgroundTone.Deep -> makePalette(0x000000, 0x121213, 0xACA8A0, 0x63605B, true, ReaderPaperStyle.None, PaperTexture.None, false)
     }
 }
 
-/** 生效主题：开启自动夜间且应用处于深色模式时强制纯黑（不改变存储值） */
+/** 生效主题：开启自动夜间且应用处于深色模式时强制切 OLED 纯黑（不改变存储值） */
 @Composable
 fun rememberReaderPalette(settings: ReaderSettings): ReaderPalette {
     val systemDark = isSystemInDarkTheme()
@@ -117,11 +103,7 @@ fun rememberReaderPalette(settings: ReaderSettings): ReaderPalette {
     }
     val forcedNight = settings.autoNightBySystem && appDark
     val resolvedTheme = if (forcedNight) BackgroundTheme.PureBlack else settings.backgroundTheme
-    val resolvedTone = if (forcedNight && settings.backgroundTheme != BackgroundTheme.PureBlack) {
-        BackgroundTone.Standard
-    } else {
-        settings.backgroundTone
-    }
+    val resolvedTone = if (forcedNight) BackgroundTone.Deep else settings.backgroundTone
     return paletteFor(
         theme = resolvedTheme,
         tone = resolvedTone,

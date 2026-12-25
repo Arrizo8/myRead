@@ -74,6 +74,8 @@ data class ReaderBook(
     /** 本地 TXT 的章节正文读取器，入参为从 0 开始的目录位置。 */
     val localContentLoader: (suspend (index: Int) -> String)? = null,
     val canSwitchSource: Boolean = false,
+    /** 书源名称（用于阅读历史与离线管理展示） */
+    val originName: String? = null,
 ) {
     val chapterCount: Int get() = if (chapters.isNotEmpty()) chapters.size else totalChapterCount
 

@@ -81,6 +81,7 @@ class TextPaginator internal constructor(
     private val lineHeightPx: Float,
     paragraphSpacingPx: Float? = null,
     private val indentEm: Int = 2,
+    private val letterSpacingEm: Float = 0f,
     private val titleLineHeightPx: Float = 0f,
     private val titleGapPx: Float = lineHeightPx,
     private val measureGlyph: (text: String, start: Int, end: Int) -> Float,
@@ -94,6 +95,8 @@ class TextPaginator internal constructor(
         lineHeightPx: Float,
         paragraphSpacingPx: Float? = null,
         indentEm: Int = 2,
+        /** 字符间距（相对 em 字宽比例，默认 0；负值紧缩、正值加宽） */
+        letterSpacingEm: Float = 0f,
         /** 章标题画笔（大号加粗）；为 null 时章节首页不画大标题 */
         titlePaint: TextPaint? = null,
         /** 章标题行高，默认 1.3 倍标题字号 */
@@ -106,6 +109,7 @@ class TextPaginator internal constructor(
         lineHeightPx = lineHeightPx,
         paragraphSpacingPx = paragraphSpacingPx,
         indentEm = indentEm,
+        letterSpacingEm = letterSpacingEm,
         titleLineHeightPx = titleLineHeightPx,
         titleGapPx = titleGapPx,
         measureGlyph = { text, start, end -> paint.measureText(text, start, end) },
@@ -120,6 +124,7 @@ class TextPaginator internal constructor(
 
     private val widthCache = HashMap<Int, Float>(256)
     private val emPx: Float = measureUnitWidth("字", 0, 1, '字'.code)
+    private val letterSpacingPx: Float = letterSpacingEm * emPx
 
     fun paginate(paragraphs: List<String>, chapterTitle: String? = null): List<ReaderPage> {
         val allLines = mutableListOf<PageLine>()
@@ -252,22 +257,53 @@ class TextPaginator internal constructor(
                 unitRawWidths[idx]
             }
 
+        /**
+         * 单元 [idx] 与下一单元之间的基础字距：
+         * - 行末最后一个单元右侧不加尾距；
+         * - 负字距紧缩时跳过已半角挤压的标点对，避免连续标点碰撞，同时保证窄字符不反向重叠。
+         */
+        fun baseGapAfter(start: Int, end: Int, idx: Int): Float {
+            if (idx >= end - 1 || letterSpacingPx == 0f) return 0f
+            if (letterSpacingPx < 0f) {
+                if (
+                    isCompressedOpening(start, end, idx) ||
+                    isCompressedClosing(start, end, idx) ||
+                    isCompressedOpening(start, end, idx + 1) ||
+                    isCompressedClosing(start, end, idx + 1)
+                ) {
+                    return 0f
+                }
+                return letterSpacingPx.coerceAtLeast(-unitRawWidths[idx] * 0.35f)
+            }
+            return letterSpacingPx
+        }
+
         val lines = mutableListOf<PageLine>()
         var start = 0
         var first = true
 
         while (start < unitCount) {
-            val indent = if (first) indentEm * emPx else 0f
+            // 首行缩进随字距联动，保证段首第 1 字与续行第 3 字垂直对齐
+            val indent = if (first) {
+                (indentEm * (emPx + letterSpacingPx)).coerceIn(0f, contentWidthPx * 0.6f)
+            } else {
+                0f
+            }
             val maxWidth = (contentWidthPx - indent).coerceAtLeast(1f)
 
-            // 贪心向右扩展（兜底至少放 1 个绘制单元），O(1) 增量维护含标点挤压的行宽
+            // 贪心向右扩展（兜底至少放 1 个绘制单元），O(1) 增量维护含标点挤压与字距的行宽
             var end = start + 1
             var width = effAdvance(start, end, start)
             while (end < unitCount) {
-                val candidateWidth = width -
+                var candidateWidth = width -
                     effAdvance(start, end, end - 1) +
                     effAdvance(start, end + 1, end - 1) +
+                    baseGapAfter(start, end + 1, end - 1) +
                     effAdvance(start, end + 1, end)
+                if (letterSpacingPx < 0f && end - 2 >= start) {
+                    candidateWidth += baseGapAfter(start, end + 1, end - 2) -
+                        baseGapAfter(start, end, end - 2)
+                }
                 if (candidateWidth <= maxWidth) {
                     width = candidateWidth
                     end++
@@ -314,12 +350,12 @@ class TextPaginator internal constructor(
 
             val isLast = nextStart >= unitCount
             val count = lineEnd - start
-            var totalEffWidth = 0f
+            var totalNaturalWidth = 0f
             for (idx in start until lineEnd) {
-                totalEffWidth += effAdvance(start, lineEnd, idx)
+                totalNaturalWidth += effAdvance(start, lineEnd, idx) + baseGapAfter(start, lineEnd, idx)
             }
             val spacing = if (!isLast && count > 1) {
-                ((contentWidthPx - indent - totalEffWidth) / (count - 1)).coerceAtLeast(0f)
+                ((contentWidthPx - indent - totalNaturalWidth) / (count - 1)).coerceAtLeast(0f)
             } else {
                 0f
             }
@@ -333,7 +369,7 @@ class TextPaginator internal constructor(
                 val idx = start + k
                 glyphStarts[k] = unitStarts[idx] - baseOffset
                 glyphX[k] = cursorX + drawOffsetX(start, lineEnd, idx)
-                cursorX += effAdvance(start, lineEnd, idx) + spacing
+                cursorX += effAdvance(start, lineEnd, idx) + baseGapAfter(start, lineEnd, idx) + spacing
             }
 
             lines += PageLine(

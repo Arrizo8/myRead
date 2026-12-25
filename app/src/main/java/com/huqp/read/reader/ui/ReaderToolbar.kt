@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.huqp.read.ui.components.AppShapes
@@ -34,6 +36,8 @@ import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.Brightness6
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,6 +65,7 @@ import com.huqp.read.reader.prefs.ReaderPreferences
 import com.huqp.read.reader.prefs.ReaderSettings
 import com.huqp.read.ui.theme.AppType
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -210,8 +216,8 @@ private fun BottomBarItem(
 }
 
 /**
- * Aa 阅读设置面板（底部滑出）：字号加减 / 行距 / 五档背景 / 翻页方式 / 跟随系统夜间。
- * 全部写回 DataStore，阅读页实时重排。
+ * Aa 阅读设置面板（底部滑出）：字号 / 行距滑杆 / 字距滑杆 / 六档背景 / 色调 / 纸感 / 翻页方式 / 跟随系统夜间。
+ * 拖动滑杆时实时预览重排，松手或点击步进写回 DataStore。
  */
 @Composable
 fun BoxScope.ReaderSettingsPanel(
@@ -219,6 +225,8 @@ fun BoxScope.ReaderSettingsPanel(
     settings: ReaderSettings,
     palette: ReaderPalette,
     prefs: ReaderPreferences,
+    onPreviewLineSpacing: (Float) -> Unit = {},
+    onPreviewLetterSpacing: (Float) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -242,7 +250,9 @@ fun BoxScope.ReaderSettingsPanel(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 560.dp)
                 .background(palette.chromeBackground, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp),
         ) {
             // 字号：左右加减按钮调节
@@ -288,26 +298,83 @@ fun BoxScope.ReaderSettingsPanel(
                 )
             }
 
-            // 行距
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 8.dp),
-            ) {
-                Text("行距", style = AppType.readerChrome, color = palette.secondary)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(start = 16.dp),
-                ) {
-                    listOf("紧凑" to 1.3f, "适中" to 1.5f, "宽松" to 1.9f).forEach { (name, value) ->
-                        PanelChip(
-                            label = name,
-                            selected = kotlin.math.abs(settings.lineSpacing - value) < 0.05f,
-                            palette = palette,
-                            onClick = { scope.launch { prefs.setLineSpacing(value) } },
-                        )
-                    }
-                }
+            // 行距（Office 刻度 0.8x ~ 2.0x，默认 1.0x = Office 单倍行距）：− + 滑杆 + + + 数值 + 默认复位
+            var officeLine by remember(settings.lineSpacing) {
+                mutableFloatStateOf(settings.officeLineSpacing)
             }
+            fun commitOfficeLine(value: Float) {
+                val snapped = (kotlin.math.round(value * 10f) / 10f).coerceIn(
+                    ReaderSettings.MIN_OFFICE_LINE_SPACING,
+                    ReaderSettings.MAX_OFFICE_LINE_SPACING,
+                )
+                officeLine = snapped
+                onPreviewLineSpacing(ReaderSettings.lineSpacingFromOffice(snapped))
+                scope.launch { prefs.setOfficeLineSpacing(snapped) }
+            }
+            SpacingSliderRow(
+                label = "行距",
+                valueText = ReaderSettings.formatOfficeLineSpacing(officeLine),
+                value = officeLine,
+                valueRange = ReaderSettings.MIN_OFFICE_LINE_SPACING..ReaderSettings.MAX_OFFICE_LINE_SPACING,
+                steps = 11,
+                canDec = officeLine > ReaderSettings.MIN_OFFICE_LINE_SPACING + 0.01f,
+                canInc = officeLine < ReaderSettings.MAX_OFFICE_LINE_SPACING - 0.01f,
+                showReset = abs(officeLine - ReaderSettings.DEFAULT_OFFICE_LINE_SPACING) >= 0.05f,
+                palette = palette,
+                onDec = { commitOfficeLine(officeLine - ReaderSettings.OFFICE_LINE_SPACING_STEP) },
+                onInc = { commitOfficeLine(officeLine + ReaderSettings.OFFICE_LINE_SPACING_STEP) },
+                onReset = { commitOfficeLine(ReaderSettings.DEFAULT_OFFICE_LINE_SPACING) },
+                onSliderChange = { raw ->
+                    val snapped = (kotlin.math.round(raw * 10f) / 10f).coerceIn(
+                        ReaderSettings.MIN_OFFICE_LINE_SPACING,
+                        ReaderSettings.MAX_OFFICE_LINE_SPACING,
+                    )
+                    if (abs(snapped - officeLine) >= 0.01f) {
+                        officeLine = snapped
+                        onPreviewLineSpacing(ReaderSettings.lineSpacingFromOffice(snapped))
+                    }
+                },
+                onSliderFinished = {
+                    scope.launch { prefs.setOfficeLineSpacing(officeLine) }
+                },
+                modifier = Modifier.padding(top = 8.dp),
+            )
+
+            // 字距（-10% ~ +50%，默认 标准 0%）：− + 滑杆 + + + 数值 + 默认复位
+            var letterSpacing by remember(settings.letterSpacing) {
+                mutableFloatStateOf(settings.letterSpacing)
+            }
+            fun commitLetterSpacing(value: Float) {
+                val snapped = ReaderSettings.snapLetterSpacing(value)
+                letterSpacing = snapped
+                onPreviewLetterSpacing(snapped)
+                scope.launch { prefs.setLetterSpacing(snapped) }
+            }
+            SpacingSliderRow(
+                label = "字距",
+                valueText = ReaderSettings.formatLetterSpacing(letterSpacing),
+                value = letterSpacing,
+                valueRange = ReaderSettings.MIN_LETTER_SPACING..ReaderSettings.MAX_LETTER_SPACING,
+                steps = 11,
+                canDec = letterSpacing > ReaderSettings.MIN_LETTER_SPACING + 0.005f,
+                canInc = letterSpacing < ReaderSettings.MAX_LETTER_SPACING - 0.005f,
+                showReset = abs(letterSpacing - ReaderSettings.DEFAULT_LETTER_SPACING) >= 0.01f,
+                palette = palette,
+                onDec = { commitLetterSpacing(letterSpacing - ReaderSettings.LETTER_SPACING_STEP) },
+                onInc = { commitLetterSpacing(letterSpacing + ReaderSettings.LETTER_SPACING_STEP) },
+                onReset = { commitLetterSpacing(ReaderSettings.DEFAULT_LETTER_SPACING) },
+                onSliderChange = { raw ->
+                    val snapped = ReaderSettings.snapLetterSpacing(raw)
+                    if (abs(snapped - letterSpacing) >= 0.005f) {
+                        letterSpacing = snapped
+                        onPreviewLetterSpacing(snapped)
+                    }
+                },
+                onSliderFinished = {
+                    scope.launch { prefs.setLetterSpacing(letterSpacing) }
+                },
+                modifier = Modifier.padding(top = 4.dp),
+            )
 
             // 背景主题（六档：净白 / 纸质 / 舒缓黄 / 护眼 / 暖炭 / 纯黑）
             Row(
@@ -401,7 +468,7 @@ fun BoxScope.ReaderSettingsPanel(
                 }
             }
 
-            // 翻页方式（U9）：卷页 / 平移
+            // 翻页方式：卷页 / 平移 / 滚动
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(top = 12.dp),
@@ -411,7 +478,11 @@ fun BoxScope.ReaderSettingsPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(start = 16.dp),
                 ) {
-                    listOf(PageTurnMode.Curl to "卷页", PageTurnMode.Slide to "平移")
+                    listOf(
+                        PageTurnMode.Curl to "卷页",
+                        PageTurnMode.Slide to "平移",
+                        PageTurnMode.Scroll to "滚动",
+                    )
                         .forEach { (mode, name) ->
                             PanelChip(
                                 label = name,
@@ -438,6 +509,124 @@ fun BoxScope.ReaderSettingsPanel(
                 )
             }
         }
+    }
+}
+
+/** 方案 A 排版间距调节行：标签 + 可选「默认」复位 + − 滑杆 + + 实时数值 */
+@Composable
+private fun SpacingSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    canDec: Boolean,
+    canInc: Boolean,
+    showReset: Boolean,
+    palette: ReaderPalette,
+    onDec: () -> Unit,
+    onInc: () -> Unit,
+    onReset: () -> Unit,
+    onSliderChange: (Float) -> Unit,
+    onSliderFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.width(72.dp),
+        ) {
+            Text(label, style = AppType.readerChrome, color = palette.secondary)
+            if (showReset) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "默认",
+                    fontSize = 11.sp,
+                    color = palette.secondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .border(0.7.dp, palette.secondary.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onReset,
+                        )
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                )
+            }
+        }
+        CompactStepButton(symbol = "−", enabled = canDec, palette = palette, onClick = onDec)
+        Slider(
+            value = value,
+            onValueChange = onSliderChange,
+            onValueChangeFinished = onSliderFinished,
+            valueRange = valueRange,
+            steps = steps,
+            colors = SliderDefaults.colors(
+                thumbColor = palette.text,
+                activeTrackColor = palette.text.copy(alpha = 0.72f),
+                inactiveTrackColor = palette.secondary.copy(alpha = 0.25f),
+                activeTickColor = Color.Transparent,
+                inactiveTickColor = Color.Transparent,
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 6.dp),
+        )
+        CompactStepButton(symbol = "+", enabled = canInc, palette = palette, onClick = onInc)
+        Text(
+            text = valueText,
+            style = AppType.readerMeta,
+            color = palette.text,
+            textAlign = TextAlign.End,
+            modifier = Modifier
+                .width(42.dp)
+                .padding(start = 4.dp),
+        )
+    }
+}
+
+/** 滑杆两侧微调圆钮 */
+@Composable
+private fun CompactStepButton(
+    symbol: String,
+    enabled: Boolean,
+    palette: ReaderPalette,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .border(
+                width = 1.dp,
+                color = if (enabled) {
+                    palette.secondary.copy(alpha = 0.55f)
+                } else {
+                    palette.secondary.copy(alpha = 0.18f)
+                },
+                shape = CircleShape,
+            )
+            .then(
+                if (enabled) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            symbol,
+            fontSize = 16.sp,
+            color = if (enabled) palette.text else palette.secondary.copy(alpha = 0.35f),
+        )
     }
 }
 
@@ -521,7 +710,7 @@ private fun ToneChip(
     onClick: () -> Unit,
 ) {
     val preview = paletteFor(theme, tone)
-    val dotColor = if (theme == BackgroundTheme.PureBlack) preview.text else preview.background
+    val dotColor = preview.background
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),

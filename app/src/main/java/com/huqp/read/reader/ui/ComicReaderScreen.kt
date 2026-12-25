@@ -67,6 +67,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import com.huqp.read.offline.OfflineCacheSheet
+import com.huqp.read.offline.OfflineDownloadManager
+import com.huqp.read.reader.history.ReadingHistoryStore
+import com.huqp.read.reader.library.OnlineLibrary
 import com.huqp.read.reader.model.ReaderBook
 import com.huqp.read.reader.prefs.ReaderPreferences
 import com.huqp.read.reader.prefs.ReadingProgress
@@ -127,6 +131,7 @@ fun ComicReaderScreen(
     }
 
     val prefs = remember { ReaderPreferences(context.applicationContext) }
+    val historyStore = remember { ReadingHistoryStore.get(context.applicationContext) }
     // 与文字阅读器一致：等 DataStore 首次发射后再渲染，避免默认值把恢复的位置冲掉
     val settingsOrNull by prefs.settings.collectAsState(initial = null)
     val loadedSettings = settingsOrNull
@@ -141,7 +146,17 @@ fun ComicReaderScreen(
     var progressRestored by remember { mutableStateOf(false) }
     var toolbarVisible by remember { mutableStateOf(false) }
     var catalogVisible by remember { mutableStateOf(false) }
+    var cacheSheetVisible by remember { mutableStateOf(false) }
     var zoomPage by remember { mutableStateOf<ComicPage?>(null) }
+    val cacheVersion by OfflineDownloadManager.cacheVersion.collectAsState()
+    var cachedChapters by remember(book.id) { mutableStateOf<Set<Int>>(emptySet()) }
+    LaunchedEffect(book.id, book.isOnline, cacheVersion, catalogVisible) {
+        if (book.isOnline && OnlineLibrary.isOnlineId(book.id)) {
+            cachedChapters = runCatching {
+                LegadoEngine.getCachedChapterIndices(OnlineLibrary.bookUrlOf(book.id))
+            }.getOrDefault(emptySet())
+        }
+    }
 
     var comicChapter by remember { mutableStateOf<ComicChapter?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -186,6 +201,22 @@ fun ComicReaderScreen(
         )
     }
 
+    // 进入漫画阅读器即记录历史（进入阅读器才记）
+    LaunchedEffect(progressRestored, book.id) {
+        if (!progressRestored) return@LaunchedEffect
+        val saved = runCatching { prefs.progress(book.id).first() }.getOrNull()
+        val fallbackFraction = saved?.resolveFraction(book.chapterCount)
+            ?: if (book.chapterCount > 0) chapterIndex.toFloat() / book.chapterCount else 0f
+        historyStore.record(
+            book = book,
+            chapterIndex = chapterIndex,
+            chapterTitle = book.chapters.getOrNull(chapterIndex)?.title.orEmpty(),
+            pageIndex = pageIndex,
+            fraction = fallbackFraction,
+            chapterCount = book.chapterCount,
+        )
+    }
+
     // 滚动即记进度（页号 + 全书百分比）
     LaunchedEffect(chapterIndex, pages, progressRestored) {
         if (pages.isEmpty() || !progressRestored) return@LaunchedEffect
@@ -195,15 +226,25 @@ fun ComicReaderScreen(
                 val current = index.coerceIn(0, pages.lastIndex)
                 pageIndex = current
                 val fraction = (chapterIndex + (current + 1f) / pages.size) / book.chapterCount
+                val now = System.currentTimeMillis()
                 prefs.saveProgress(
                     book.id,
                     ReadingProgress(
                         chapterIndex = chapterIndex,
                         pageIndex = current,
                         fraction = fraction.coerceIn(0f, 1f),
-                        updatedAt = System.currentTimeMillis(),
+                        updatedAt = now,
                         chapterCount = book.chapterCount,
                     ),
+                )
+                historyStore.record(
+                    book = book,
+                    chapterIndex = chapterIndex,
+                    chapterTitle = book.chapters.getOrNull(chapterIndex)?.title.orEmpty(),
+                    pageIndex = current,
+                    fraction = fraction.coerceIn(0f, 1f),
+                    chapterCount = book.chapterCount,
+                    nowMs = now,
                 )
             }
     }
@@ -346,12 +387,29 @@ fun ComicReaderScreen(
             chapters = book.chapters,
             currentIndex = chapterIndex,
             palette = palette,
+            cachedChapters = if (book.isOnline) cachedChapters else null,
+            onOpenCacheSheet = if (book.isOnline) {
+                {
+                    catalogVisible = false
+                    toolbarVisible = false
+                    cacheSheetVisible = true
+                }
+            } else null,
             onJump = { index ->
                 catalogVisible = false
                 goChapter(index)
             },
             onDismiss = { catalogVisible = false },
         )
+
+        if (cacheSheetVisible && book.isOnline) {
+            OfflineCacheSheet(
+                book = book,
+                currentChapterIndex = chapterIndex,
+                cachedCount = cachedChapters.size,
+                onDismiss = { cacheSheetVisible = false },
+            )
+        }
     }
 
     zoomPage?.let { page ->

@@ -51,6 +51,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.SingletonImageLoader
+import com.huqp.read.offline.OfflineDownloadManager
 import com.huqp.read.reader.prefs.AppThemeMode
 import com.huqp.read.reader.prefs.BackgroundTheme
 import com.huqp.read.reader.prefs.BackgroundTone
@@ -74,10 +75,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-import kotlin.math.abs
-
-/** 行距三档，与阅读器 Aa 面板保持一致 */
-private val lineSpacingOptions = listOf("紧凑" to 1.3f, "适中" to 1.5f, "宽松" to 1.9f)
 
 private val themeOptions = BackgroundTheme.displayOrder.map { it to it.fullLabel }
 
@@ -87,7 +84,8 @@ private val paperTextureOptions = PaperTexture.entries
 
 private val pageTurnOptions = listOf(
     PageTurnMode.Curl to "仿真卷页",
-    PageTurnMode.Slide to "平移",
+    PageTurnMode.Slide to "水平平移",
+    PageTurnMode.Scroll to "上下滚动",
 )
 
 private val appThemeOptions = listOf(
@@ -99,7 +97,6 @@ private val appThemeOptions = listOf(
 /** 底部单选弹窗类型 */
 private enum class SettingPickerType {
     AppTheme,
-    LineSpacing,
     ReaderBackground,
     BackgroundTone,
     PaperTexture,
@@ -120,6 +117,7 @@ private data class SheetOption(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    onOpenOfflineManager: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     autoUpdateCheck: Boolean? = null,
     onAutoUpdateCheck: (Boolean) -> Unit = {},
@@ -135,11 +133,10 @@ fun SettingsScreen(
         }.getOrNull() ?: "—"
     }
 
-    // 缓存统计与清理（coil 图片磁盘缓存 + 引擎在线书章节缓存）
+    // 缓存统计（coil 图片磁盘缓存 + 引擎在线书章节与漫画缓存）
     val imageLoader = remember { SingletonImageLoader.get(context.applicationContext) }
+    val cacheVersion by OfflineDownloadManager.cacheVersion.collectAsState()
     var cacheSize by remember { mutableStateOf<Long?>(null) }
-    var clearing by remember { mutableStateOf(false) }
-    var showClearDialog by remember { mutableStateOf(false) }
     var showCreditsDialog by remember { mutableStateOf(false) }
     var activePicker by remember { mutableStateOf<SettingPickerType?>(null) }
 
@@ -152,7 +149,7 @@ fun SettingsScreen(
         }.getOrDefault(0L)
         engine + coil
     }
-    LaunchedEffect(Unit) { cacheSize = computeCacheSize() }
+    LaunchedEffect(cacheVersion) { cacheSize = computeCacheSize() }
 
     LazyColumn(
         modifier = Modifier
@@ -188,13 +185,36 @@ fun SettingsScreen(
                     )
                 }
                 GroupDivider()
-                SettingRow(
-                    label = "行距",
-                    onClick = { activePicker = SettingPickerType.LineSpacing },
-                ) {
-                    val label = lineSpacingOptions
-                        .firstOrNull { abs(it.second - settings.lineSpacing) < 0.05f }?.first ?: "自定义"
-                    TrailingValueArrow(label)
+                SettingRow("行距") {
+                    val officeLine = settings.officeLineSpacing
+                    ValueStepper(
+                        label = ReaderSettings.formatOfficeLineSpacing(officeLine),
+                        canDec = officeLine > ReaderSettings.MIN_OFFICE_LINE_SPACING + 0.01f,
+                        canInc = officeLine < ReaderSettings.MAX_OFFICE_LINE_SPACING - 0.01f,
+                        onStep = { delta ->
+                            scope.launch {
+                                prefs.setOfficeLineSpacing(
+                                    officeLine + delta * ReaderSettings.OFFICE_LINE_SPACING_STEP,
+                                )
+                            }
+                        },
+                    )
+                }
+                GroupDivider()
+                SettingRow("字距") {
+                    val letter = settings.letterSpacing
+                    ValueStepper(
+                        label = ReaderSettings.formatLetterSpacing(letter),
+                        canDec = letter > ReaderSettings.MIN_LETTER_SPACING + 0.005f,
+                        canInc = letter < ReaderSettings.MAX_LETTER_SPACING - 0.005f,
+                        onStep = { delta ->
+                            scope.launch {
+                                prefs.setLetterSpacing(
+                                    letter + delta * ReaderSettings.LETTER_SPACING_STEP,
+                                )
+                            }
+                        },
+                    )
                 }
                 GroupDivider()
                 SettingRow(
@@ -227,11 +247,7 @@ fun SettingsScreen(
                     onClick = { activePicker = SettingPickerType.BackgroundTone },
                 ) {
                     val toneSwatch = paletteFor(settings.backgroundTheme, settings.backgroundTone)
-                    val dotColor = if (settings.backgroundTheme == BackgroundTheme.PureBlack) {
-                        toneSwatch.text
-                    } else {
-                        toneSwatch.background
-                    }
+                    val dotColor = toneSwatch.background
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
@@ -286,15 +302,13 @@ fun SettingsScreen(
         item { Spacer(Modifier.height(18.dp)) }
         item {
             SettingGroup("通用与关于") {
-                SettingRow("清除缓存", onClick = { if (!clearing) showClearDialog = true }) {
-                    Text(
-                        text = when {
-                            clearing -> "清理中…"
-                            cacheSize == null -> "统计中…"
-                            else -> formatBytes(cacheSize ?: 0L)
-                        },
-                        style = AppType.body,
-                        color = colors.secondaryText,
+                SettingRow(
+                    label = "离线与缓存管理",
+                    subtitle = "查看下载队列、按书管理离线空间",
+                    onClick = onOpenOfflineManager,
+                ) {
+                    TrailingValueArrow(
+                        cacheSize?.let { formatBytes(it) } ?: "统计中…",
                     )
                 }
                 GroupDivider()
@@ -339,11 +353,6 @@ fun SettingsScreen(
                 appThemeOptions.map { SheetOption(it.second) },
                 appThemeOptions.indexOfFirst { it.first == settings.appThemeMode },
             )
-            SettingPickerType.LineSpacing -> Triple(
-                "阅读行距",
-                lineSpacingOptions.map { SheetOption(it.first) },
-                lineSpacingOptions.indexOfFirst { abs(it.second - settings.lineSpacing) < 0.05f },
-            )
             SettingPickerType.ReaderBackground -> Triple(
                 "阅读背景",
                 themeOptions.map { (theme, name) ->
@@ -355,12 +364,7 @@ fun SettingsScreen(
                 "背景色调（${settings.backgroundTheme.shortLabel}）",
                 toneOptions.map { tone ->
                     val tonePalette = paletteFor(settings.backgroundTheme, tone)
-                    val dotColor = if (settings.backgroundTheme == BackgroundTheme.PureBlack) {
-                        tonePalette.text
-                    } else {
-                        tonePalette.background
-                    }
-                    SheetOption(settings.backgroundTheme.toneLabel(tone), swatchColor = dotColor)
+                    SheetOption(settings.backgroundTheme.toneLabel(tone), swatchColor = tonePalette.background)
                 },
                 toneOptions.indexOf(settings.backgroundTone),
             )
@@ -385,8 +389,6 @@ fun SettingsScreen(
                     when (picker) {
                         SettingPickerType.AppTheme ->
                             prefs.setAppThemeMode(appThemeOptions[idx].first)
-                        SettingPickerType.LineSpacing ->
-                            prefs.setLineSpacing(lineSpacingOptions[idx].second)
                         SettingPickerType.ReaderBackground ->
                             prefs.setBackgroundTheme(themeOptions[idx].first)
                         SettingPickerType.BackgroundTone ->
@@ -399,49 +401,6 @@ fun SettingsScreen(
                 }
             },
             onDismiss = { activePicker = null },
-        )
-    }
-
-    if (showClearDialog) {
-        AlertDialog(
-            shape = AppShapes.Large,
-            onDismissRequest = { if (!clearing) showClearDialog = false },
-            title = { Text("清除缓存") },
-            text = {
-                Text(
-                    text = "将删除在线书正文缓存与图片缓存（共 ${formatBytes(cacheSize ?: 0L)}）。" +
-                        "\n书架、书源与阅读进度不受影响。",
-                    style = AppType.body,
-                    color = colors.primaryText,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !clearing,
-                    onClick = {
-                        clearing = true
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                runCatching { LegadoEngine.clearChapterCache() }
-                                runCatching {
-                                    imageLoader.diskCache?.directory?.toFile()
-                                        ?.takeIf { it.exists() }
-                                        ?.listFiles()
-                                        ?.forEach { it.deleteRecursively() }
-                                }
-                            }
-                            cacheSize = computeCacheSize()
-                            clearing = false
-                            showClearDialog = false
-                        }
-                    },
-                ) { Text("清除", color = colors.statusError) }
-            },
-            dismissButton = {
-                TextButton(enabled = !clearing, onClick = { showClearDialog = false }) {
-                    Text("取消")
-                }
-            },
         )
     }
 
@@ -651,6 +610,22 @@ private fun FontStepper(
     canInc: Boolean,
     onStep: (Int) -> Unit,
 ) {
+    ValueStepper(
+        label = "$value",
+        canDec = canDec,
+        canInc = canInc,
+        onStep = onStep,
+    )
+}
+
+/** 通用数值胶囊步进器（字号 / 行距 / 字距统一风格） */
+@Composable
+private fun ValueStepper(
+    label: String,
+    canDec: Boolean,
+    canInc: Boolean,
+    onStep: (Int) -> Unit,
+) {
     val colors = AppTheme.colors
     Row(
         modifier = Modifier
@@ -661,10 +636,10 @@ private fun FontStepper(
     ) {
         StepButton("−", canDec) { onStep(-1) }
         Text(
-            text = "$value",
+            text = label,
             style = AppType.bodyEmphasis,
             color = colors.primaryText,
-            modifier = Modifier.width(34.dp),
+            modifier = Modifier.width(46.dp),
             textAlign = TextAlign.Center,
         )
         StepButton("+", canInc) { onStep(1) }

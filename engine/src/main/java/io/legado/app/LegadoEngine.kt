@@ -454,10 +454,10 @@ object LegadoEngine {
         SourceCheck.check(sourceUrls, keyword, timeoutMs, sourceType)
     }
 
-    /** 清空全部校验记录（含持久化），下次进书源页不再显示旧结论 */
-    fun clearSourceChecks() {
+    /** 清空全部或指定 URL 集合的校验记录（含持久化），下次进书源页不再显示旧结论 */
+    fun clearSourceChecks(urls: Collection<String>? = null) {
         checkInit()
-        SourceCheck.clear()
+        SourceCheck.clear(urls)
     }
 
     // ===== 在线书架（B 段书架并列使用） =====
@@ -706,9 +706,11 @@ object LegadoEngine {
     fun commitSourceSwitch(target: SourceSwitchTarget, index: Int, content: String, switchedAt: Long) {
         val source = target.newBook
         val chapter = target.chapters.first { it.index == index }
+        var removedOldBook: Book? = null
         appDb.runInTransaction {
             getSwitchSource(source.origin)
             val old = requireCurrentBook(target.oldBook)
+            removedOldBook = old
             val existing = appDb.bookDao.getBook(source.bookUrl)
             check(existing == null || (existing.origin == source.origin &&
                 sameNovel(existing, old.name, old.author))) { "新书源的书籍地址已被占用" }
@@ -722,6 +724,11 @@ object LegadoEngine {
             appDb.bookDao.delete(old) // 目录由外键级联删除，与新书一起提交。
             appDb.bookDao.insert(source)
             replaceChapters(source.bookUrl, target.directory)
+        }
+        removedOldBook?.let { old ->
+            if (old.bookUrl != source.bookUrl) {
+                runCatching { BookHelp.clearCache(old) }
+            }
         }
     }
 
@@ -747,6 +754,7 @@ object LegadoEngine {
         targets.values.forEach { target ->
             appDb.bookDao.delete(target)
             appDb.bookChapterDao.delByBook(target.bookUrl)
+            runCatching { BookHelp.clearCache(target) }
         }
         return targets.keys.toList()
     }
@@ -1034,7 +1042,205 @@ object LegadoEngine {
         comicScheduler.schedulePrefetch(items)
     }
 
-    // ---- U15 · 缓存统计与清理 ----
+    // ---- U15 & 离线缓存管理 ----
+
+    /** 单本在线书的离线缓存统计 */
+    data class CachedBookSummary(
+        val bookUrl: String,
+        val title: String,
+        val author: String,
+        val coverUrl: String?,
+        val origin: String,
+        val originName: String,
+        val isComic: Boolean,
+        val onShelf: Boolean,
+        val totalChapterCount: Int,
+        val cachedChapterCount: Int,
+        val sizeBytes: Long,
+    )
+
+    /** 引擎磁盘缓存空间总览（按在架小说 / 在架漫画 / 临时与孤儿缓存分类） */
+    data class EngineCacheOverview(
+        val books: List<CachedBookSummary>,
+        val novelBytes: Long,
+        val comicBytes: Long,
+        val tempBytes: Long,
+    ) {
+        val totalBytes: Long get() = novelBytes + comicBytes + tempBytes
+    }
+
+    /**
+     * 快速查询某本在线书当前已完整缓存的章节序号集合（O(1) 单次列目录，不卡主线程）。
+     * - 文本书：正文文件已落盘即视为已缓存；
+     * - 漫画书：章文本已落盘且 `ComicContentParser.parse` 解析出的所有图片均已落盘才视为已缓存。
+     */
+    suspend fun getCachedChapterIndices(bookUrl: String): Set<Int> = withContext(Dispatchers.IO) {
+        checkInit()
+        val book = appDb.bookDao.getBook(bookUrl) ?: return@withContext emptySet()
+        val chapters = appDb.bookChapterDao.getChapterList(bookUrl)
+        if (chapters.isEmpty()) return@withContext emptySet()
+        val chapterFiles = BookHelp.getChapterFiles(book)
+        if (chapterFiles.isEmpty()) return@withContext emptySet()
+        val comic = isImageBook(bookUrl)
+        if (!comic) {
+            return@withContext chapters
+                .asSequence()
+                .filter { !it.isVolume && it.getFileName() in chapterFiles }
+                .map { it.index }
+                .toSet()
+        }
+        val imageDir = File(File(BookHelp.cachePath, book.getFolderName()), "images")
+        val cachedImageNames = imageDir.listFiles()
+            ?.asSequence()
+            ?.filter { it.isFile && it.length() > 0L }
+            ?.map { it.name }
+            ?.toHashSet()
+            ?: emptySet()
+        if (cachedImageNames.isEmpty()) return@withContext emptySet()
+        val result = HashSet<Int>()
+        for (chapter in chapters) {
+            if (chapter.isVolume || chapter.getFileName() !in chapterFiles) continue
+            val raw = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+            if (raw.isNullOrBlank()) continue
+            val urls = ComicContentParser.parse(raw, chapter.url)
+            if (urls.isNotEmpty() && urls.all { BookHelp.getImage(book, it).name in cachedImageNames }) {
+                result.add(chapter.index)
+            }
+        }
+        result
+    }
+
+    /**
+     * 离线下载单章并持久化到引擎磁盘缓存（已缓存章节直接跳过返回 true）。
+     * - 文本书：复用 `WebBook.getContentAwait(..., needSave = true)`；
+     * - 漫画书：保存章文本后按 `ComicContentParser` 解析全部图片并以并发 2 下载落盘。
+     */
+    suspend fun downloadChapterForOffline(bookUrl: String, index: Int): Boolean =
+        withContext(Dispatchers.IO) {
+            checkInit()
+            val book = appDb.bookDao.getBook(bookUrl)
+                ?: throw IllegalStateException("书籍不存在")
+            val chapter = appDb.bookChapterDao.getChapter(bookUrl, index)
+                ?: throw IllegalStateException("目录中找不到第 ${index + 1} 章")
+            if (chapter.isVolume) return@withContext true
+            val source = getSource(book.origin)
+            val comic = isImageBook(bookUrl)
+            if (!comic) {
+                val cached = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+                if (!cached.isNullOrBlank()) return@withContext true
+                val next = appDb.bookChapterDao.getChapter(bookUrl, index + 1)
+                val fetched = WebBook.getContentAwait(source, book, chapter, next?.url, needSave = true)
+                return@withContext fetched.isNotBlank()
+            }
+
+            // 漫画章节：确保章文本已落盘，再以限并发下载该话全部未缓存图片
+            val cachedText = runCatching { BookHelp.getContent(book, chapter) }.getOrNull()
+            val raw = if (!cachedText.isNullOrBlank()) {
+                cachedText
+            } else {
+                val next = appDb.bookChapterDao.getChapter(bookUrl, index + 1)
+                WebBook.getContentAwait(source, book, chapter, next?.url, needSave = false)
+                    .also { text ->
+                        if (text.isNotBlank()) runCatching { BookHelp.saveText(book, chapter, text) }
+                    }
+            }
+            val urls = ComicContentParser.parse(raw, chapter.url).distinct()
+            if (urls.isEmpty()) return@withContext false
+            val missing = urls.filter { cachedImagePath(book, it) == null }
+            if (missing.isEmpty()) return@withContext true
+
+            val imgSemaphore = Semaphore(2)
+            coroutineScope {
+                missing.map { url ->
+                    async {
+                        imgSemaphore.withPermit {
+                            currentCoroutineContext().ensureActive()
+                            downloadComicImage(source, book, url)
+                        }
+                    }
+                }.awaitAll()
+            }
+            urls.all { cachedImagePath(book, it) != null }
+        }
+
+    /** 统计引擎磁盘缓存总览：按在架书籍列出每本占用空间，并归类临时/非在架/孤儿缓存 */
+    suspend fun getCacheOverview(): EngineCacheOverview = withContext(Dispatchers.IO) {
+        checkInit()
+        val cacheRoot = File(BookHelp.cachePath)
+        val imageOrigins = getImageSourceUrls()
+        val allBooks = appDb.bookDao.all.filterNot { it.isLocal }
+        val knownFolders = HashSet<String>()
+        val cachedBooks = ArrayList<CachedBookSummary>()
+        var novelBytes = 0L
+        var comicBytes = 0L
+        var tempBytes = 0L
+
+        for (book in allBooks) {
+            val folderName = book.getFolderName()
+            knownFolders.add(folderName)
+            val folder = File(cacheRoot, folderName)
+            val size = if (folder.exists()) folder.directorySize() else 0L
+            if (!book.onShelf) {
+                tempBytes += size
+                continue
+            }
+            val comic = book.isImage || book.origin in imageOrigins
+            val cachedCount = if (size > 0L) getCachedChapterIndices(book.bookUrl).size else 0
+            val chapterCount = maxOf(book.totalChapterNum, appDb.bookChapterDao.getChapterCount(book.bookUrl))
+            if (size > 0L || cachedCount > 0) {
+                if (comic) comicBytes += size else novelBytes += size
+                cachedBooks.add(
+                    CachedBookSummary(
+                        bookUrl = book.bookUrl,
+                        title = book.name.normalizeBookText(),
+                        author = book.author.normalizeBookText(),
+                        coverUrl = book.customCoverUrl ?: book.coverUrl,
+                        origin = book.origin,
+                        originName = book.originName.ifBlank { book.origin },
+                        isComic = comic,
+                        onShelf = true,
+                        totalChapterCount = chapterCount,
+                        cachedChapterCount = cachedCount,
+                        sizeBytes = size,
+                    ),
+                )
+            }
+        }
+
+        // 未关联任何 books 记录的孤儿目录归入临时缓存
+        cacheRoot.listFiles()?.forEach { child ->
+            if (child.name !in knownFolders) {
+                tempBytes += if (child.isDirectory) child.directorySize() else child.length()
+            }
+        }
+
+        EngineCacheOverview(
+            books = cachedBooks.sortedByDescending { it.sizeBytes },
+            novelBytes = novelBytes,
+            comicBytes = comicBytes,
+            tempBytes = tempBytes,
+        )
+    }
+
+    /** 清理单本在线书的离线章节与图片缓存（保留书架记录、目录与阅读进度） */
+    suspend fun clearBookCache(bookUrl: String) = withContext(Dispatchers.IO) {
+        checkInit()
+        appDb.bookDao.getBook(bookUrl)?.let { book ->
+            runCatching { BookHelp.clearCache(book) }
+        }
+    }
+
+    /** 仅清理临时缓存：非在架试读书缓存 + 孤儿缓存目录（不误删在架书籍已下载章节） */
+    suspend fun clearTempEngineCache() = withContext(Dispatchers.IO) {
+        checkInit()
+        val cacheRoot = File(BookHelp.cachePath)
+        val shelfFolders = appDb.bookDao.webBooks.map { it.getFolderName() }.toHashSet()
+        cacheRoot.listFiles()?.forEach { child ->
+            if (child.name !in shelfFolders) {
+                runCatching { child.deleteRecursively() }
+            }
+        }
+    }
 
     /** 在线书章节缓存目录总大小（字节），目录不存在返回 0 */
     suspend fun chapterCacheSize(): Long = withContext(Dispatchers.IO) {

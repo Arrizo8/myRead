@@ -158,6 +158,7 @@ object SourceCheck {
         val key = keyword?.trim()?.takeIf { it.isNotEmpty() } ?: keywordFor(sourceType)
         val sources = resolveSources(sourceUrls)
         if (sources.isEmpty()) return@withContext
+        val batchUrls = sources.mapTo(HashSet(sources.size)) { it.bookSourceUrl }
         val semaphore = Semaphore(CONCURRENCY)
         try {
             coroutineScope {
@@ -166,16 +167,27 @@ object SourceCheck {
                 }.awaitAll()
             }
         } finally {
-            // 兜底：取消/异常路径可能留下「校验中」的残留状态，批次结束一律清掉
-            clearRunningFlags()
+            // 兜底：仅清理本批次的「校验中」残留状态，不影响其他分类并发校验
+            clearRunningFlags(batchUrls)
             persist()
         }
     }
 
-    /** 清空全部校验记录（UI 可挂到「清除校验记录」） */
-    fun clear() {
-        _states.value = emptyMap()
-        CacheManager.delete(KEY_STATES)
+    /** 清空全部或指定 URL 集合的校验记录（UI 可挂到「清除校验记录」） */
+    fun clear(urls: Collection<String>? = null) {
+        if (urls == null) {
+            _states.value = emptyMap()
+            CacheManager.delete(KEY_STATES)
+            return
+        }
+        val urlSet = urls.toSet()
+        if (urlSet.isEmpty()) return
+        _states.update { current -> current - urlSet }
+        if (_states.value.isEmpty()) {
+            CacheManager.delete(KEY_STATES)
+        } else {
+            persist()
+        }
     }
 
     // ---- 内部实现 ----
@@ -301,13 +313,20 @@ object SourceCheck {
         update(url) { it.copy(running = true, stage = stage) }
     }
 
-    /** 清掉所有 running 标记（批次收尾兜底，避免取消后徽标一直转「校验中」） */
-    private fun clearRunningFlags() {
-        if (_states.value.values.none { it.running }) return
+    /** 仅清掉本批次的 running 标记（批次收尾兜底，避免取消后徽标一直转「校验中」，且不影响其他分类并发校验） */
+    private fun clearRunningFlags(urls: Set<String>) {
+        if (urls.isEmpty()) return
         _states.update { current ->
-            current.mapValues { (_, state) ->
-                if (state.running) state.copy(running = false) else state
+            var changed = false
+            val updated = current.mapValues { (url, state) ->
+                if (url in urls && state.running) {
+                    changed = true
+                    state.copy(running = false)
+                } else {
+                    state
+                }
             }
+            if (changed) updated else current
         }
     }
 

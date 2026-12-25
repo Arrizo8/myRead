@@ -38,6 +38,8 @@ fun MainScreen(
     onImportClick: () -> Unit = {},
     onOpenSearchBook: (SearchBook) -> Unit = {},
     onOpenMarket: (ContentChannel) -> Unit = {},
+    onOpenHistory: () -> Unit = {},
+    onOpenOfflineManager: () -> Unit = {},
     importTick: Int = 0,
     // 搜索态由路由壳层持有（进详情再返回不丢结果）；默认值仅供 Preview 使用
     searchState: BookSearchState = remember { BookSearchState() },
@@ -66,6 +68,8 @@ fun MainScreen(
                     searchState = searchState,
                     onOpenSearchBook = onOpenSearchBook,
                     onOpenMarket = onOpenMarket,
+                    onOpenHistory = onOpenHistory,
+                    onOpenOfflineManager = onOpenOfflineManager,
                 )
                 1 -> SourceScreen(
                     channel = sourceChannel,
@@ -73,6 +77,7 @@ fun MainScreen(
                     onOpenMarket = onOpenMarket,
                 )
                 else -> SettingsScreen(
+                    onOpenOfflineManager = onOpenOfflineManager,
                     onCheckForUpdates = onCheckForUpdates,
                     autoUpdateCheck = autoUpdateCheck,
                     onAutoUpdateCheck = onAutoUpdateCheck,

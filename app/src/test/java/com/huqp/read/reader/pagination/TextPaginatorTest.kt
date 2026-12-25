@@ -305,4 +305,50 @@ class TextPaginatorTest {
         assertEquals(450f, lines2[1].glyphX.last(), 0.05f)
         assertEquals(500f, effectiveRightEdge(lines2[1], systemMeasure), 0.05f)
     }
+
+    @Test
+    fun positiveAndNegativeLetterSpacingAlignsIndentRightEdgeAndLastLine() {
+        // 正字距 +20%：em=100, letterSpacingPx=20, 首行缩进=2*(100+20)=240
+        val widePaginator = TextPaginator(
+            contentWidthPx = 700,
+            contentHeightPx = 10000,
+            lineHeightPx = 150f,
+            indentEm = 2,
+            letterSpacingEm = 0.20f,
+            measureGlyph = ::notoLikeMeasure,
+        )
+        val wideLines = widePaginator.paginate(listOf("甲乙丙丁戊己庚辛壬")).single().lines
+        assertTrue(wideLines.size >= 2)
+        // 首行缩进严格等于 2 * (em + letterSpacingPx) = 240，与续行第 3 字自然列对齐
+        assertEquals(240f, wideLines[0].indentPx, 0.01f)
+        assertEquals(240f, wideLines[0].glyphX[0], 0.01f)
+        // 非段末行右边界严格贴齐 700
+        assertEquals(700f, effectiveRightEdge(wideLines[0]), 0.05f)
+        // 段末行不拉伸 justifySpacing == 0，但相邻字保持 em + letterSpacingPx = 120 步进
+        val lastLine = wideLines.last()
+        assertTrue(lastLine.isParagraphLast)
+        assertEquals(0f, lastLine.justifySpacing, 0.001f)
+        if (lastLine.glyphX.size >= 2) {
+            assertEquals(120f, lastLine.glyphX[1] - lastLine.glyphX[0], 0.01f)
+        }
+
+        // 负字距 -10%：em=100, letterSpacingPx=-10, 正常字步进 90；压缩标点对 ” ， 不再叠加负间距防重叠
+        val tightPaginator = TextPaginator(
+            contentWidthPx = 560,
+            contentHeightPx = 10000,
+            lineHeightPx = 150f,
+            indentEm = 0,
+            letterSpacingEm = -0.10f,
+            measureGlyph = ::notoLikeMeasure,
+        )
+        val tightLine = tightPaginator.paginate(listOf("甲乙”，丙")).single().lines.single()
+        assertEquals(0f, tightLine.glyphX[0], 0.01f)   // 甲
+        assertEquals(90f, tightLine.glyphX[1], 0.01f)  // 乙 (100 - 10)
+        // 乙(100) + ”(压缩0.5=50, 紧缩跳过负间距 -> 乙到”步进100) -> ” 落在 190
+        assertEquals(190f, tightLine.glyphX[2], 0.01f)
+        // ”(压缩0.5=50，跳过负间距) -> ，落在 240
+        assertEquals(240f, tightLine.glyphX[3], 0.01f)
+        // ，后接汉字「丙」不触发半角压缩，按 100 - 10 = 90 推进 -> 丙落在 330
+        assertEquals(330f, tightLine.glyphX[4], 0.01f)
+    }
 }

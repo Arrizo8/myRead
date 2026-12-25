@@ -45,7 +45,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.huqp.read.bookdetail.BookDetailScreen
 import com.huqp.read.bookshelf.BookSearchState
+import com.huqp.read.history.ReadingHistoryScreen
 import com.huqp.read.localimport.LocalImportScreen
+import com.huqp.read.offline.OfflineDownloadManager
+import com.huqp.read.offline.OfflineManagerScreen
+import com.huqp.read.reader.history.ReadingHistoryStore
 import com.huqp.read.reader.library.BookLibrary
 import com.huqp.read.reader.library.OnlineLibrary
 import com.huqp.read.reader.model.BookFormat
@@ -116,6 +120,12 @@ private sealed interface Route {
     /** 书源广场（内置书源合集一键导入，按进入频道自动定位小说/漫画合集） */
     data class SourceMarket(val initialChannel: ContentChannel = ContentChannel.Novel) : Route
 
+    /** 阅读历史全屏子页 */
+    data object History : Route
+
+    /** 方案 B：离线与缓存管理子页 */
+    data object OfflineManager : Route
+
     /** [fromTab] 记录进入详情前所在的主壳页签，供退出阅读时原路返回 */
     data class Detail(val bookId: String, val fromTab: Int) : Route
 
@@ -154,6 +164,8 @@ private fun AppNavHost(updates: UpdateViewModel) {
     val scope = rememberCoroutineScope()
     val appContext = LocalContext.current.applicationContext
     val prefs = remember { ReaderPreferences(appContext) }
+    val historyStore = remember { ReadingHistoryStore.get(appContext) }
+    LaunchedEffect(appContext) { OfflineDownloadManager.attachContext(appContext) }
     val hostActivity = LocalContext.current as? android.app.Activity
     var sourceSwitch by remember { mutableStateOf<SourceSwitchRequest?>(null) }
     val messages = remember { SnackbarHostState() }
@@ -276,6 +288,13 @@ private fun AppNavHost(updates: UpdateViewModel) {
                             shelfChannel = targetChannel
                             runCatching { prefs.setShelfChannel(targetChannel) }
                         }
+                        added.switchedFromId?.let { oldId ->
+                            historyStore.migrateBookId(
+                                oldBookId = oldId,
+                                newBookId = added.bookId,
+                                newSourceName = searchBook.originName,
+                            )
+                        }
                         added.switchedFromOrigin?.let { oldOrigin ->
                             Toast.makeText(
                                 appContext,
@@ -288,6 +307,8 @@ private fun AppNavHost(updates: UpdateViewModel) {
                 },
                 importTick = importTick,
                 onOpenMarket = { marketChannel -> push(Route.SourceMarket(marketChannel)) },
+                onOpenHistory = { push(Route.History) },
+                onOpenOfflineManager = { push(Route.OfflineManager) },
                 onCheckForUpdates = { updates.session.check() },
                 autoUpdateCheck = autoUpdateCheck.takeIf { updates.configured },
                 onAutoUpdateCheck = updates::setAutoCheck,
@@ -301,6 +322,39 @@ private fun AppNavHost(updates: UpdateViewModel) {
             is Route.SourceMarket -> SourceMarketScreen(
                 initialChannel = top.initialChannel,
                 onBack = { pop() },
+            )
+
+            Route.History -> ReadingHistoryScreen(
+                onBack = { pop() },
+                onOpenBook = { entry ->
+                    scope.launch {
+                        if (entry.isOnline) {
+                            val ok = runCatching { OnlineLibrary.ensureAvailable(entry.bookId) }
+                                .getOrDefault(false)
+                            if (!ok) {
+                                Toast.makeText(
+                                    appContext,
+                                    "书籍记录已失效，请回书架重新搜索",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                return@launch
+                            }
+                        }
+                        push(
+                            Route.Reader(
+                                bookId = entry.bookId,
+                                chapterIndex = null,
+                                fromTab = 0,
+                            ),
+                        )
+                    }
+                },
+                onShelfChanged = { importTick++ },
+            )
+
+            Route.OfflineManager -> OfflineManagerScreen(
+                onBack = { pop() },
+                onOpenBook = { bookId -> openBook(bookId, fromTab = selectedTab) },
             )
 
             is Route.Detail -> {
@@ -335,6 +389,8 @@ private fun AppNavHost(updates: UpdateViewModel) {
                                     ),
                                 )
                             },
+                            onOpenOfflineManager = { push(Route.OfflineManager) },
+                            onShelfChanged = { importTick++ },
                         )
                     }
                 }
@@ -394,6 +450,16 @@ private fun AppNavHost(updates: UpdateViewModel) {
             prefs = prefs,
             onDismiss = { sourceSwitch = null },
             onSwitched = { bookId, chapter, sourceName ->
+                OfflineDownloadManager.cancel(request.bookId)
+                OfflineDownloadManager.notifyCacheMutated()
+                scope.launch {
+                    historyStore.migrateBookId(
+                        oldBookId = request.bookId,
+                        newBookId = bookId,
+                        newSourceName = sourceName,
+                        chapterIndex = chapter,
+                    )
+                }
                 stack = stack.map { route ->
                     when (route) {
                         is Route.Reader -> if (route.bookId == request.bookId) {

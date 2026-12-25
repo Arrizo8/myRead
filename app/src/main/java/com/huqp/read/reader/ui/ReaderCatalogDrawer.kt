@@ -82,6 +82,8 @@ fun BoxScope.ReaderCatalogDrawer(
     palette: ReaderPalette,
     onJump: (Int) -> Unit,
     onDismiss: () -> Unit,
+    cachedChapters: Set<Int>? = null,
+    onOpenCacheSheet: (() -> Unit)? = null,
 ) {
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
     val drawerWidth = minOf(screenWidth * 0.82f, 340.dp)
@@ -145,10 +147,31 @@ fun BoxScope.ReaderCatalogDrawer(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "共 ${chapters.size} 章",
+                        if (cachedChapters != null) {
+                            "共 ${chapters.size} 章 · 已缓 ${cachedChapters.size}"
+                        } else {
+                            "共 ${chapters.size} 章"
+                        },
                         style = AppType.readerMeta,
                         color = palette.secondary,
                         modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                if (onOpenCacheSheet != null) {
+                    Text(
+                        text = "缓存",
+                        style = AppType.readerChrome,
+                        color = palette.text,
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .clip(CircleShape)
+                            .background(palette.text.copy(alpha = 0.08f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onOpenCacheSheet,
+                            )
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
                 Icon(
@@ -180,6 +203,7 @@ fun BoxScope.ReaderCatalogDrawer(
                 LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     itemsIndexed(chapters) { index, chapter ->
                         val selected = index == currentIndex
+                        val cached = cachedChapters != null && index in cachedChapters
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -202,10 +226,22 @@ fun BoxScope.ReaderCatalogDrawer(
                                 fontSize = 15.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                color = if (selected) palette.text else palette.text.copy(alpha = 0.75f),
+                                color = when {
+                                    selected -> palette.text
+                                    cachedChapters != null && !cached -> palette.secondary.copy(alpha = 0.72f)
+                                    else -> palette.text.copy(alpha = 0.82f)
+                                },
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                 modifier = Modifier.weight(1f),
                             )
+                            if (cached && !selected) {
+                                Text(
+                                    "已缓",
+                                    style = AppType.readerTabLabel,
+                                    color = palette.secondary,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
                             if (selected) {
                                 Text(
                                     "当前",
